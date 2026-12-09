@@ -1,7 +1,8 @@
 """The tracked Wiki snapshot must replace an older local catalog on startup."""
+import json
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -28,6 +29,39 @@ class WikiSnapshotTest(unittest.TestCase):
                 self.assertEqual(app.mrank_to_br(39), 14.0)
                 self.assertIsNone(app.mrank_to_br(None))
         app.wiki_catalog.cache_clear()
+
+    def test_cached_f15ex_queries_use_updated_catalog(self):
+        sid = "f15e000000000001"
+        data = {"start_utc": "2026-11-12T15:00:00+00:00", "game_mode": "realistic",
+                "battle_group": "aircraft", "battle_log_version": 4, "battle_log": [],
+                "players": [{"uid": "123", "team": 1, "auto_squad": True,
+                             "configured": [{"code": "f_15ex", "name": "f_15ex",
+                                             "country": None, "mrank": 42}]}]}
+        work = app.ROOT / "work"
+        work.mkdir(exist_ok=True)
+        self.addCleanup(app.wiki_catalog.cache_clear)
+        with tempfile.TemporaryDirectory(dir=work) as directory, ExitStack() as connections:
+            root = Path(directory)
+            open_db = app.db
+            with (patch.object(app, "DB", root / "wtstat.sqlite3"),
+                  patch.object(app, "REPLAYS", root / "replays"),
+                  patch.object(app, "db", side_effect=lambda: connections.enter_context(closing(open_db()))),
+                  patch.object(app, "request", side_effect=AssertionError("cache lookup must stay local"))):
+                app.sync_bundled_wiki()
+                with closing(app.db()) as connection:
+                    connection.execute("INSERT INTO match_stats VALUES (?,?,0)", (sid, json.dumps(data)))
+                    connection.commit()
+                stats = app.match_statistics(sid)["players"][0]
+                self.assertEqual((stats["lineup_country"], stats["max_br"]), ("美国", 15.0))
+                self.assertEqual(stats["configured_vehicles"][0]["name"], "F-15EX")
+
+                with closing(app.db()) as connection:
+                    connection.execute("INSERT INTO matches VALUES (?,?,0)", (sid, json.dumps(data)))
+                    connection.commit()
+                detail = app.detail(sid)["players"][0]
+                vehicle = detail["configured"][0]
+                self.assertEqual((vehicle["name"], vehicle["country"], vehicle["mrank"]),
+                                 ("F-15EX", "美国", 42))
 
 
 if __name__ == "__main__":

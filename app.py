@@ -1215,6 +1215,10 @@ def add_battle_ratings(sid, data, connection):
         if not cursor.rowcount:
             connection.execute("UPDATE match_stats SET data=? WHERE sid=?", (payload, sid))
     for player in data.get("players", []):
+        for field in ("configured", "spawned"):
+            for item in player.get(field) or []:
+                if item.get("code"):
+                    item.update(vehicle(item["code"]))
         configured = player.get("configured") or []
         configured.sort(key=vehicle_lineup_sort_key)
         ratings = [mrank_to_br(item.get("mrank")) for item in configured]
@@ -1273,11 +1277,6 @@ def detail(session: str):
                     except (subprocess.SubprocessError, ValueError):
                         pass
             data["vehicle_note"] = "配置载具是玩家带入对局的阵容，不能证明每辆都实际出击。"
-            for player in data.get("players", []):
-                for field in ("configured", "spawned"):
-                    for item in player.get(field, []):
-                        if item.get("code"):
-                            item.update(vehicle(item["code"]))
             return add_event_vehicle_names(add_missile_names(add_battle_ratings(sid, data, c)))
     files = download(sid)
     data = parse_replay(sid, files)
