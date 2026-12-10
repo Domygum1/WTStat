@@ -7,6 +7,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
 from contextlib import asynccontextmanager, closing
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import requests
 from fastapi import Body, FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 ROOT = Path(__file__).resolve().parent
 DB = ROOT / "data" / "wtstat.sqlite3"
@@ -24,6 +25,7 @@ CONFIG = ROOT / "config.local.json"
 REPLAYS = ROOT / "cache" / "replays"
 PARSER = ROOT / "bin" / "wtstat_results.exe"
 HASHES = ROOT / "vendor" / "wrpl-inspector" / "data" / "ecshashes.json"
+REPLAY_MAP_IMAGES = ROOT / "cache" / "flight_maps"
 FILES = "https://wt-game-replays.warthunder.com"
 MAX_REPLAY_PARTS = 256
 UA = "WTStat/1.0 (local personal replay viewer)"
@@ -244,6 +246,46 @@ def stats_page():
 @app.get("/vehicles")
 def vehicle_table():
     return FileResponse(ROOT / "static" / "vehicles.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/replay/{session}")
+def flight_replay_page(session: str):
+    normalize_sid(session)
+    return FileResponse(ROOT / "static" / "flight_replay.html", headers={"Cache-Control": "no-store"})
+
+
+@lru_cache(maxsize=1)
+def flight_map_bounds():
+    try:
+        return json.loads((ROOT / "static" / "flight_map_bounds.json").read_text(encoding="utf-8"))["maps"]
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def flight_map_asset(level):
+    if not re.fullmatch(r"[a-z0-9_]+", level) or level not in flight_map_bounds():
+        raise HTTPException(404, "此地图没有已标定的底图。")
+    local = REPLAY_MAP_IMAGES / f"{level}.webp"
+    if local.is_file():
+        return local
+    bundled = ROOT / "vendor" / "WT-Plotter" / "resources" / "map_images" / f"{level}_map_thumb.png"
+    if bundled.is_file():
+        return bundled
+    raise HTTPException(404, "未找到地图图片。")
+
+
+@app.get("/api/flight-map/{level}")
+def flight_map_metadata(level: str):
+    asset = flight_map_asset(level)
+    return {"bounds": flight_map_bounds()[level], "image": f"/flight-map/{level}",
+            "detail": "high" if asset.suffix == ".webp" else "thumb"}
+
+
+@app.get("/flight-map/{level}")
+def flight_map_image(level: str):
+    asset = flight_map_asset(level)
+    media_type = "image/webp" if asset.suffix == ".webp" else "image/png"
+    return FileResponse(asset, media_type=media_type, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/fonts/wt-symbols.ttf")
@@ -596,10 +638,11 @@ def download(sid):
                 raise HTTPException(502, f"下载第 {part} 段返回 HTTP {r.status_code}。")
             if int(r.headers.get("Content-Length", "0")) > 100_000_000:
                 raise HTTPException(502, "Replay 分段超过 100 MB 上限。")
-            temp = path.with_suffix(".part")
             size = 0
+            temp = None
             try:
-                with temp.open("wb") as f:
+                with tempfile.NamedTemporaryFile(dir=folder, prefix=f"{path.stem}-", suffix=".part", delete=False) as f:
+                    temp = Path(f.name)
                     for chunk in r.iter_content(131072):
                         size += len(chunk)
                         if size > 100_000_000:
@@ -609,7 +652,8 @@ def download(sid):
                     raise HTTPException(502, "Replay 分段不完整。")
                 temp.replace(path)
             except Exception:
-                temp.unlink(missing_ok=True)
+                if temp is not None:
+                    temp.unlink(missing_ok=True)
                 raise
             files.append(path)
         except requests.RequestException as e:
@@ -1282,6 +1326,50 @@ def detail(session: str):
     data = parse_replay(sid, files)
     with db() as c:
         return add_event_vehicle_names(add_missile_names(add_battle_ratings(sid, data, c)))
+
+
+@app.get("/api/replay/{session}/flight-tracks")
+def flight_tracks(session: str):
+    sid = normalize_sid(session)
+    folder = REPLAYS / sid
+    if not PARSER.is_file() or not HASHES.is_file():
+        raise HTTPException(500, "缺少回放解析器或协议表。")
+
+    command = [str(PARSER), "--flight-tracks", str(folder), str(HASHES)]
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=120)
+        if result.returncode == 3:
+            download(sid)
+            result = subprocess.run(command, capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired as error:
+        raise HTTPException(504, "读取飞行轨迹超时，请重试。") from error
+    except (OSError, requests.RequestException) as error:
+        raise HTTPException(502, "读取回放文件失败，请重试。") from error
+    if result.returncode == 3:
+        raise HTTPException(409, "回放分段不完整，无法播放整场战斗。")
+    if result.returncode == 4:
+        raise HTTPException(422, "飞行轨迹播放器目前支持空战。")
+    if result.returncode != 0:
+        raise HTTPException(502, "回放轨迹解析失败。请检查本地回放分段是否完整。")
+    try:
+        playback = json.loads(result.stdout)
+    except ValueError as error:
+        raise HTTPException(502, "轨迹解析器返回的数据无效。") from error
+    if not isinstance(playback, dict) or playback.get("sid") != sid:
+        raise HTTPException(409, "回放文件与请求的 Session ID 不一致。")
+    air_names = {}
+    for group, field in (("aircraft", "vehicle"), ("store_info", "aircraft")):
+        for item in playback.get(group, ()):
+            code = item.get(field)
+            if code:
+                if code not in air_names:
+                    air_names[code] = vehicle(code)["name"]
+                item[f"{field}_name"] = air_names[code]
+    names = missile_names()
+    for store in playback.get("store_info", ()):
+        if matched := names.get(store.get("model")):
+            store["model_name"] = matched["name"]
+    return JSONResponse(playback, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/stats/{session}")

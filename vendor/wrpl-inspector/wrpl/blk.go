@@ -59,12 +59,24 @@ func BlkNeedsNameMap(input []byte) (bool, error) {
 // ParseBlkWithNameMap is ParseBlk that also accepts an optional external name
 // map, which SLIM and SLIM_ZSTD BLKs reference instead of embedding one.
 func ParseBlkWithNameMap(input []byte, nameMap []string) (ret map[string]any, err error) {
+	return parseBlkWithNameMap(input, nameMap, nil)
+}
+
+// ParseBlkWithNameMapAndOrder also returns the ordered child names of named
+// root blocks, for definitions whose entries are referenced by ordinal.
+func ParseBlkWithNameMapAndOrder(input []byte, nameMap []string) (map[string]any, map[string][]string, error) {
+	order := make(map[string][]string)
+	blocks, err := parseBlkWithNameMap(input, nameMap, order)
+	return blocks, order, err
+}
+
+func parseBlkWithNameMap(input []byte, nameMap []string, order map[string][]string) (ret map[string]any, err error) {
 	if len(input) == 0 {
 		return nil, errors.New("empty BLK buffer")
 	}
 	switch input[0] {
 	case 0x01: // FAT
-		return parseFatBlk(input[1:], nameMap)
+		return parseFatBlk(input[1:], nameMap, order)
 	case 0x02: // FAT_ZSTD
 		if len(input) < 4 {
 			return nil, errors.New("FAT_ZSTD: truncated header")
@@ -85,12 +97,12 @@ func ParseBlkWithNameMap(input []byte, nameMap []string) (ret map[string]any, er
 		if len(out) == 0 || out[0] != 0x01 {
 			return nil, errors.New("FAT_ZSTD: decoded payload missing FAT header")
 		}
-		return parseFatBlk(out[1:], nameMap)
+		return parseFatBlk(out[1:], nameMap, order)
 	case 0x03: // SLIM
 		if nameMap == nil {
 			return nil, errors.New("SLIM BLK is not yet supported (and won't lol)")
 		}
-		return parseFatBlk(input[1:], nameMap)
+		return parseFatBlk(input[1:], nameMap, order)
 	case 0x04: // SLIM_ZSTD
 		if nameMap == nil {
 			return nil, errors.New("SLIM_ZSTD BLK is not supported without an external name map")
@@ -104,7 +116,7 @@ func ParseBlkWithNameMap(input []byte, nameMap []string) (ret map[string]any, er
 		if err != nil {
 			return nil, fmt.Errorf("SLIM_ZSTD: decode: %w", err)
 		}
-		return parseFatBlk(out, nameMap)
+		return parseFatBlk(out, nameMap, order)
 	case 0x05: // SLIM_ZSTD_DICT
 		return nil, errors.New("SLIM_ZSTD_DICT BLK not supported (requires dictionary and external name map)")
 	case 0x00: // BBF legacy
@@ -171,7 +183,7 @@ type blkField struct {
 	value any
 }
 
-func parseFatBlk(buf []byte, nameMap []string) (map[string]any, error) {
+func parseFatBlk(buf []byte, nameMap []string, order map[string][]string) (map[string]any, error) {
 	p := 0
 	readULEB := func() (uint64, error) {
 		v, n, err := uleb128(buf[p:])
@@ -489,6 +501,14 @@ func parseFatBlk(buf []byte, nameMap []string) (map[string]any, error) {
 		return m
 	}
 
+	if order != nil {
+		root := flat[0]
+		for _, group := range flat[root.firstChild : root.firstChild+root.childCount] {
+			for _, child := range flat[group.firstChild : group.firstChild+group.childCount] {
+				order[group.name] = append(order[group.name], child.name)
+			}
+		}
+	}
 	root := build(0)
 	return root, nil
 }

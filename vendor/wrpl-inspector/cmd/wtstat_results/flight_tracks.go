@@ -1,0 +1,479 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/maxsupermanhd/wrpl-inspector/v3/wrpl"
+	"github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/carve"
+	"github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/packet"
+	packetecs2 "github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/packet/parser/ecs2"
+	packetfm "github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/packet/parser/fm"
+	packetkill "github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/packet/parser/kill"
+	packetslot "github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/packet/parser/slot"
+)
+
+var (
+	errReplayIncomplete = errors.New("incomplete server replay")
+	errNotAirBattle     = errors.New("flight playback requires an air battle")
+)
+
+// Each point carries replay time in milliseconds followed by world X, Y, Z.
+type flightPoint [4]float64
+
+type flightTrack struct {
+	PlayerUID string              `json:"uid"`
+	Vehicle   string              `json:"vehicle"`
+	Points    []flightPoint       `json:"points"`
+	Destroyed uint32              `json:"destroyed_ms,omitempty"`
+	Removed   uint32              `json:"removed_ms,omitempty"`
+	Radar     []flightRadarSample `json:"radar,omitempty"`
+}
+
+type flightPlayer struct {
+	UID     string   `json:"uid"`
+	Name    string   `json:"name"`
+	Team    byte     `json:"team"`
+	SquadID int      `json:"squad_id,omitempty"`
+	Kills   []uint32 `json:"kills_ms,omitempty"`
+	Deaths  []uint32 `json:"deaths_ms,omitempty"`
+}
+
+type flightReplay struct {
+	SessionID    string           `json:"sid"`
+	Map          string           `json:"map"`
+	Level        string           `json:"level"`
+	Duration     uint32           `json:"duration_ms"`
+	Players      []flightPlayer   `json:"players"`
+	Aircraft     []*flightTrack   `json:"aircraft"`
+	Stores       [][]storePoint   `json:"stores"`
+	StoreInfo    []storeInfo      `json:"store_info"`
+	Features     []missionFeature `json:"features"`
+	FlightErrors int              `json:"flight_errors"`
+	StoreErrors  int              `json:"store_errors"`
+}
+
+type flightReader struct {
+	matcher  *packet.ParserMatcher
+	slots    *packetslot.PacketSlotParser
+	model    packetfm.PacketFlightModelParser
+	aircraft map[*packetecs2.Entity]*flightTrack
+	stores   map[uint32][]storeSample
+	launches map[uint32][]storeLaunch
+	weapons  *flightWeapons
+	radars   flightRadarCatalog
+	loadouts map[*packetecs2.Entity]map[uint32]string
+	ecs      *packetecs2.PacketECSParser
+	deaths   []flightDeath
+	mission  missionPositionReader
+	output   *flightReplay
+}
+
+func readFlightTracks(dir, hashes string) (*flightReplay, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*.wrpl"))
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, errReplayIncomplete
+	}
+	for i, file := range files {
+		if filepath.Base(file) != fmt.Sprintf("%04d.wrpl", i) {
+			return nil, fmt.Errorf("%w: missing part %04d", errReplayIncomplete, i)
+		}
+	}
+	data, err := os.ReadFile(hashes)
+	if err != nil {
+		return nil, err
+	}
+	components, err := packetecs2.ReadComponentHashMaps(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	ecs := packetecs2.NewPacketECSParser(*components)
+	slots := &packetslot.PacketSlotParser{}
+	reader := flightReader{
+		matcher:  packet.NewParserMatcher([]packet.PacketParser{ecs, slots, &packetkill.PacketKillParser{ECS: &ecs.Mgr}}),
+		slots:    slots,
+		ecs:      ecs,
+		model:    packetfm.PacketFlightModelParser{ECS: &ecs.Mgr},
+		aircraft: make(map[*packetecs2.Entity]*flightTrack),
+		stores:   make(map[uint32][]storeSample),
+		launches: make(map[uint32][]storeLaunch),
+		loadouts: make(map[*packetecs2.Entity]map[uint32]string),
+		mission:  newMissionPositionReader(),
+		output:   &flightReplay{Players: []flightPlayer{}, Aircraft: []*flightTrack{}, Stores: [][]storePoint{}, StoreInfo: []storeInfo{}},
+	}
+	reader.weapons = loadFlightWeapons()
+	reader.radars = flightRadarCatalog{
+		aircraft: make(map[string][16]*flightRadarSensor),
+		sensors:  make(map[string]*flightRadarSensor),
+		archive:  reader.weapons,
+	}
+	if reader.weapons != nil && reader.weapons.dict != nil {
+		defer reader.weapons.dict.Close()
+	}
+	var results map[string]any
+	for i, path := range files {
+		results, err = reader.readPart(path, i, len(files)-1)
+		if err != nil {
+			return nil, err
+		}
+	}
+	knownPlayers := make(map[string]int)
+	manualSquads := manualFlightSquads(results)
+	for _, p := range carve.PlayersFromResults(results) {
+		if p.PlayerID == 0 || strings.HasPrefix(strings.ToLower(p.Name), "coop/bot") || (p.Team != 1 && p.Team != 2) {
+			continue
+		}
+		uid := strconv.FormatUint(p.PlayerID, 10)
+		knownPlayers[uid] = len(reader.output.Players)
+		reader.output.Players = append(reader.output.Players, flightPlayer{UID: uid, Name: p.Name, Team: p.Team, SquadID: manualSquads[uid]})
+	}
+	for _, event := range reader.deaths {
+		v, ok := knownPlayers[event.victim]
+		if !ok {
+			continue
+		}
+		victim := &reader.output.Players[v]
+		victim.Deaths = append(victim.Deaths, event.time)
+		if k, ok := knownPlayers[event.killer]; ok && reader.output.Players[k].Team != victim.Team {
+			killer := &reader.output.Players[k]
+			killer.Kills = append(killer.Kills, event.time)
+		}
+	}
+	valid := reader.output.Aircraft[:0]
+	for _, track := range reader.output.Aircraft {
+		if _, ok := knownPlayers[track.PlayerUID]; ok && len(track.Points) > 0 {
+			valid = append(valid, track)
+		}
+	}
+	reader.output.Aircraft = valid
+	for _, id := range slices.Sorted(maps.Keys(reader.stores)) {
+		samples := reader.stores[id]
+		if len(samples) >= 2 {
+			reader.output.Stores = append(reader.output.Stores, finishStoreTrack(samples))
+			info := reader.storeLaunch(id, samples[0])
+			if _, ok := knownPlayers[info.Launcher]; !ok {
+				info.Launcher = ""
+			}
+			for _, sample := range samples {
+				kind := ""
+				switch sample.seeker {
+				case 1, 2, 3:
+					kind = "radar"
+				case 4:
+					kind = "infrared"
+				}
+				if kind != "" {
+					if info.Kind != "" && info.Kind != kind {
+						info.Model = ""
+					}
+					info.Kind = kind
+					break
+				}
+			}
+			reader.output.StoreInfo = append(reader.output.StoreInfo, info)
+		}
+	}
+	reader.output.Features = reader.mission.features()
+	return reader.output, nil
+}
+
+func (r *flightReader) readPart(path string, part, last int) (map[string]any, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	replay, err := wrpl.OpenReplay(file, false, true, part == last)
+	if err != nil {
+		return nil, fmt.Errorf("part %04d: %w", part, err)
+	}
+	defer replay.Close()
+	if !replay.Header.IsServer() || int(replay.Header.ReplayPartNumber) != part {
+		return nil, fmt.Errorf("invalid server replay part %04d", part)
+	}
+	sid := replay.Header.SessionHEX()
+	if part == 0 {
+		if _, group := replayModeAndGroup(replay.Header); group != "aircraft" {
+			return nil, errNotAirBattle
+		}
+		r.output.SessionID = sid
+		level := strings.TrimRight(string(replay.Header.Raw_Level[:]), "\x00")
+		r.output.Level = strings.TrimSuffix(filepath.Base(level), ".bin")
+		r.output.Map, _ = mapName(level).(string)
+		if r.output.Map == "" {
+			r.output.Map = r.output.Level
+		}
+	} else if r.output.SessionID != sid {
+		return nil, fmt.Errorf("part %04d belongs to a different replay", part)
+	}
+	stream := packet.NewPacketStreamReader(replay.PacketStream)
+	var pkt packet.Packet
+	var terminal byte = 255
+	for {
+		done, err := stream.ReadPacket(&pkt)
+		if err != nil {
+			return nil, fmt.Errorf("part %04d: reading packet %d: %w", part, pkt.Seq, err)
+		}
+		if done {
+			break
+		}
+		terminal = pkt.PacketType
+		r.output.Duration = max(r.output.Duration, pkt.CurrentTime)
+		switch pkt.PacketType {
+		case 2:
+			r.readAircraft(&pkt)
+		case 4:
+			r.readEvents(&pkt)
+			r.mission.read(&pkt)
+			if isStoreSync(pkt.PacketPayload) {
+				if err := readStoreSync(pkt.PacketPayload[4:], pkt.CurrentTime, r.stores); err != nil {
+					r.output.StoreErrors++
+				}
+			}
+		case 6:
+			r.readEvents(&pkt)
+		}
+		pkt.Seq++
+	}
+	if part < last {
+		if terminal != 5 {
+			return nil, fmt.Errorf("part %04d does not link to the next part", part)
+		}
+		return nil, nil
+	}
+	if terminal != 0 || len(replay.Results) == 0 {
+		return nil, fmt.Errorf("%w: part %04d has no final results", errReplayIncomplete, part)
+	}
+	return wrpl.ParseBlk(replay.Results)
+}
+
+func (r *flightReader) readAircraft(pkt *packet.Packet) {
+	frame, err := r.model.Parse2(pkt)
+	if err != nil {
+		r.output.FlightErrors++
+	}
+	for _, entry := range frame.Entries {
+		// The final entry of a malformed frame may contain only a partial position.
+		if err != nil && entry.BlobSize == 0 {
+			continue
+		}
+		data, entity := entry.Data, entry.ResolvedEntity
+		if data == nil || entity == nil || (data.Unk0 && data.Unk1) {
+			continue
+		}
+		uid := r.entityPlayer(entity)
+		if uid == "" {
+			continue
+		}
+		vehicle, _ := packetecs2.GetObjectData[string](&entity.Data, "unit__className")
+		if vehicle == "dummy_plane" {
+			continue
+		}
+		track := r.aircraft[entity]
+		if track == nil || track.PlayerUID != uid {
+			track = &flightTrack{PlayerUID: uid, Vehicle: vehicle}
+			r.aircraft[entity] = track
+			r.output.Aircraft = append(r.output.Aircraft, track)
+		}
+		track.Points = appendFlightPoint(track.Points, pkt.CurrentTime, float64(data.PosX), float64(data.PosY), float64(data.PosZ))
+		if r.radars.archive != nil {
+			r.readAircraftRadar(track, pkt.CurrentTime, data)
+		}
+	}
+}
+
+func manualFlightSquads(results map[string]any) map[string]int {
+	rows, _ := results["player"].([]any)
+	if row, ok := results["player"].(map[string]any); ok {
+		rows = []any{row}
+	}
+	squads := make(map[string]int)
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		if automatic, ok := row["autoSquad"].(bool); !ok || automatic {
+			continue
+		}
+		uid, _ := row["userId"].(string)
+		id, _ := row["squadId"].(int64)
+		if id > 0 && uid != "" {
+			squads[uid] = int(id)
+		}
+	}
+	return squads
+}
+
+type flightDeath struct {
+	time           uint32
+	killer, victim string
+}
+
+type storeInfo struct {
+	Launcher string `json:"launcher_uid,omitempty"`
+	Aircraft string `json:"aircraft,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+}
+
+type storeLaunch struct {
+	info  storeInfo
+	stamp uint32
+	id    uint32
+	start [3]float64
+}
+
+func (r *flightReader) slotPlayer(slot uint32) string {
+	if slot < uint32(len(r.slots.Players)) {
+		if player := r.slots.Players[slot]; player != nil && player.Uid.Player_id != 0 {
+			return strconv.FormatUint(player.Uid.Player_id, 10)
+		}
+	}
+	return ""
+}
+
+func (r *flightReader) entityPlayer(entity *packetecs2.Entity) string {
+	if entity != nil {
+		if slot, ok := packetecs2.GetObjectData[int32](&entity.Data, "unit__playerId"); ok && slot >= 0 {
+			return r.slotPlayer(uint32(slot))
+		}
+	}
+	return ""
+}
+
+func (r *flightReader) readEvents(pkt *packet.Packet) {
+	remove := func(entity *packetecs2.Entity) {
+		if track := r.aircraft[entity]; track != nil && track.Removed == 0 {
+			track.Removed = pkt.CurrentTime
+		}
+	}
+	for _, result := range r.matcher.Match(pkt) {
+		if result.Err != nil {
+			continue
+		}
+		switch event := result.Data.(type) {
+		case *packetecs2.ParsedPacketECS:
+			for _, entity := range event.Removed {
+				remove(entity)
+			}
+			for _, message := range event.Messages {
+				remove(message.Replaced)
+				r.readRocket(message, pkt.CurrentTime)
+			}
+		case packetkill.KillEntry:
+			r.readDeath(event)
+		}
+	}
+}
+
+func (r *flightReader) readDeath(event packetkill.KillEntry) {
+	if event.DestroyedWeapon != "" {
+		return
+	}
+	track := r.aircraft[event.ResolvedVictim]
+	if track == nil || track.Destroyed != 0 {
+		return
+	}
+	track.Destroyed = event.CurrentTime
+	killer := r.entityPlayer(event.ResolvedKiller)
+	if event.HasKillerPid {
+		if slot := r.slotPlayer(event.KillerPid); killer == "" {
+			killer = slot
+		} else if slot != "" && slot != killer {
+			killer = "" // Two player identifiers disagree.
+		}
+	}
+	r.deaths = append(r.deaths, flightDeath{event.CurrentTime, killer, track.PlayerUID})
+}
+
+func (r *flightReader) readRocket(message *packetecs2.Message, stamp uint32) {
+	rocket := message.Rocket
+	if rocket == nil || rocket.OwnerEID == 0 || !validFlightPosition(rocket.Start[0], rocket.Start[1], rocket.Start[2]) {
+		return
+	}
+	ownerID := packetecs2.EntityID(rocket.OwnerEID)
+	if r.ecs.Mgr.IDs[ownerID.Index()] != ownerID {
+		return
+	}
+	if owner, ok := r.ecs.Mgr.GetEntity(ownerID); ok {
+		aircraft, _ := packetecs2.GetObjectData[string](&owner.Data, "unit__className")
+		info := storeInfo{Launcher: r.entityPlayer(owner), Aircraft: aircraft}
+		group := rocket.WeaponRef >> 16
+		if r.weapons != nil && (group == 3 || group == 7 || group == 8) {
+			loadout, cached := r.loadouts[owner]
+			if !cached {
+				if storage, ok := packetecs2.GetObjectData[packetecs2.UnitStorage](&owner.Data, "unit_storage__aircraft"); ok {
+					loadout = r.weapons.loadout(aircraft, storage.Raw)
+				}
+				r.loadouts[owner] = loadout
+			}
+			info.Model, info.Kind = r.weapons.missile(loadout[rocket.WeaponRef])
+		}
+		if template := r.ecs.TemplateDefs[message.Template]; template != nil && strings.Contains(template.Name, "+arh_shell") {
+			if info.Kind != "" && info.Kind != "radar" {
+				info.Model = ""
+			}
+			info.Kind = "radar"
+		}
+		id := packetecs2.EntityID(message.EID)
+		r.launches[id.Index()] = append(r.launches[id.Index()], storeLaunch{info, stamp, uint32(id), rocket.Start})
+	}
+}
+
+func (r *flightReader) storeLaunch(id uint32, first storeSample) storeInfo {
+	candidates := r.launches[packetecs2.EntityID(id).Index()]
+	var fallback storeInfo
+	matches := 0
+	for _, launch := range candidates {
+		elapsed := float64(int64(first.stamp)-int64(launch.stamp)) / 1000
+		if elapsed < -.25 || elapsed > 1.25 {
+			continue
+		}
+		distance := magnitude([3]float64{first.x - launch.start[0], first.y - launch.start[1], first.z - launch.start[2]})
+		if distance > 1800*math.Abs(elapsed)+100 {
+			continue
+		}
+		if launch.id == id {
+			return launch.info
+		}
+		// Some sync records use a different generation encoding. Require
+		// a unique launch at the same index, time and position.
+		fallback = launch.info
+		matches++
+	}
+	if matches == 1 {
+		return fallback
+	}
+	return storeInfo{}
+}
+
+func appendFlightPoint(points []flightPoint, stamp uint32, x, y, z float64) []flightPoint {
+	if !validFlightPosition(x, y, z) {
+		return points
+	}
+	point := flightPoint{float64(stamp), x, y, z}
+	if len(points) > 0 {
+		last := &points[len(points)-1]
+		if (*last)[0] > point[0] {
+			return points
+		}
+		if (*last)[0] == point[0] {
+			*last = point
+			return points
+		}
+	}
+	return append(points, point)
+}
+
+func validFlightPosition(x, y, z float64) bool {
+	return math.Abs(x) <= 1e7 && math.Abs(y) <= 1e7 && math.Abs(z) <= 1e7
+}

@@ -1,0 +1,857 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>2D 飞行轨迹 · WTStat</title>
+  <style>
+    :root{color-scheme:dark;font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;background:#10141b;color:#e9edf2;--panel:#192330;--line:#314253;--muted:#a5b6c8;--blue:#72c4ff;--red:#ff9090;--store:#f6cb77}
+    *{box-sizing:border-box}body{margin:0}button,select,input{font:inherit}a{color:#a6d6fb}button,select{border:1px solid #476078;color:#e9edf2;background:#233549;padding:7px 11px;border-radius:7px;cursor:pointer}button:hover,select:hover{background:#304861}button:disabled,input:disabled{opacity:.45;cursor:default}button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #eacc8b;outline-offset:3px}
+    [hidden]{display:none!important}.muted{color:var(--muted)}.mono{font-variant-numeric:tabular-nums}.error{color:#ffc4ba}
+    .header{border-bottom:1px solid var(--line);background:#171e28}.header-inner{max-width:1440px;margin:auto;padding:16px 24px;display:flex;justify-content:space-between;align-items:center;gap:16px}.back{font-size:14px;text-decoration:none}.back:hover{text-decoration:underline}.brand{font-weight:700;letter-spacing:.06em;color:#c5d5e4}
+    main{max-width:1440px;margin:auto;padding:22px 24px 32px}.heading{display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:15px}h1{font-size:26px;margin:0 0 4px}h2{font-size:16px;margin:0}p{margin:0}#mapName{font-size:14px}.status{font-size:14px;line-height:1.5}.load-state{padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:10px}.load-state button{margin-top:12px}
+    .player{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel)}.transport{display:grid;grid-template-columns:auto 1fr auto;gap:13px;align-items:center;padding:13px 15px;border-bottom:1px solid var(--line)}.transport #play{min-width:74px;background:#37628a;border-color:#568ab6;font-weight:650}.transport #play:hover{background:#4176a6}.timeline{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px}.timeline input{width:100%;margin:0;accent-color:#83caff;cursor:pointer;height:27px;touch-action:none}.time{font-size:13px;white-space:nowrap;color:#e0edf7}.time span{color:var(--muted)}
+    .playback-body{display:grid;grid-template-columns:minmax(0,1fr) 278px}.scene{min-width:0}.plot{position:relative;height:clamp(340px,59vh,660px);background:#101923}.plot canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}.plot canvas.dragging{cursor:grabbing}.zoom{position:absolute;top:12px;right:12px;display:flex;gap:4px}.zoom button{padding:5px 9px;min-width:30px;background:#192a3ce8}.zoom button:hover{background:#314b61}.zoom button:first-child,.zoom button:nth-child(2){font-size:16px;line-height:20px}.zoom button:last-child{font-size:12px}
+    .options,.selection{border-top:1px solid var(--line);padding:11px 15px;display:flex;align-items:center;gap:9px 17px;flex-wrap:wrap;font-size:13px}.options label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}.options input{accent-color:#83caff;margin:0}.selection{min-height:43px;color:#c8d7e7}.selection strong{color:#edf7ff}.selection button{padding:3px 7px;margin-left:auto;font-size:12px}.key{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}.dot{width:8px;height:8px;border-radius:50%;background:currentColor}.blue{color:var(--blue)}.red{color:var(--red)}.store{color:var(--store)}
+    .roster{border-left:1px solid var(--line);min-width:0;display:flex;flex-direction:column}.roster-title{padding:12px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:6px;align-items:center}.roster-title span{font-size:12px}.roster-list{overflow:auto;max-height:clamp(340px,59vh,660px);padding:4px 8px 8px}.team-label{font-size:12px;font-weight:650;margin:8px 5px 4px}.pilot{width:100%;display:grid;grid-template-columns:9px minmax(0,1fr) auto;align-items:center;gap:7px;text-align:left;background:transparent;border:1px solid transparent;padding:5px 6px;font-size:13px}.pilot:hover{background:#22384b}.pilot[aria-pressed="true"]{border-color:#789cb8;background:#2b465f}.pilot .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pilot .pilot-state{font-size:11px;color:#a5b6c8}.pilot .dot{opacity:.35}.pilot.active .dot{opacity:1}
+    @media(max-width:850px){.playback-body{grid-template-columns:minmax(0,1fr) 222px}.plot{height:clamp(325px,55vh,560px)}}
+    @media(max-width:640px){main{padding:16px 12px 24px}.header-inner{padding:12px}.playback-body{display:block}.roster{border-left:0;border-top:1px solid var(--line)}.roster-list{max-height:220px}.plot{height:360px}.transport{padding:10px;gap:8px}.timeline{grid-template-columns:1fr;gap:6px}.time{font-size:12px}.transport #play{min-width:60px}.options,.selection{padding:9px 10px}}
+    :root{--search:#dec382;--squad:#a3bda6;--ir:#ef9b7e;--optical:#c9aaea;--unknown-store:#c1b9af}
+    .playback-body{grid-template-columns:minmax(0,1fr) 320px}
+    .pilot,.score-labels{display:grid;grid-template-columns:8px minmax(0,1fr) 65px 28px 28px;gap:6px;align-items:center}
+    .score-labels{font-size:11px;padding:7px 15px 4px;color:var(--muted)}.score-labels span:nth-child(n+3){text-align:right}
+    .pilot .identity{display:grid;min-width:0;gap:1px}.pilot .aircraft-name{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .pilot-stat,.pilot-state{text-align:right}.pilot-stat{font-size:12px}.pilot.destroyed .dot{opacity:.3}
+    .searched{color:var(--search)}.squadmate{color:var(--squad)}.pilot.searched{background:#39352a}.pilot.squadmate{background:#344337}
+    .pilot.searched:hover{background:#484131}.pilot.squadmate:hover{background:#3d5141}
+    .store-type{display:inline-flex;align-items:center;gap:4px;color:var(--muted)}.store-ir{color:var(--ir)}.store-radar{color:var(--store)}.store-optical{color:var(--optical)}
+    .store-legend{display:flex;align-items:center;gap:9px}.store-details{border-top:1px solid var(--line);padding:10px 15px 13px;display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:9px 13px;margin:0}
+    .store-details dt{color:var(--muted);font-size:11px}.store-details dd{margin:3px 0 0;font-size:13px;overflow-wrap:anywhere}
+    .radar-options,.radar-key{display:inline-flex;align-items:center;gap:8px}.radar-options{flex-wrap:wrap}
+    .radar-options select{padding:3px 6px;font-size:12px}.radar-key{color:#a8de9e;white-space:nowrap}
+    .radar-key i{width:16px;border-top:2px solid currentColor}.radar-key .dashed{border-top-style:dashed}
+    @media(max-width:850px){.playback-body{grid-template-columns:minmax(0,1fr) 272px}}
+    @media(max-width:640px){.playback-body{display:grid;grid-template-columns:minmax(0,1fr)}.store-details{padding:10px}.store-legend{font-size:12px}}
+  </style>
+</head>
+<body>
+  <header class="header"><div class="header-inner"><a id="back" class="back" href="/">← 返回对局详情</a><span class="brand">WTStat</span></div></header>
+  <main>
+    <div class="heading">
+      <div><h1>2D 飞行轨迹</h1><p id="mapName" class="muted"></p></div>
+      <p id="coverage" class="status muted" aria-live="polite"></p>
+    </div>
+    <div id="loading" class="load-state">
+      <p id="status" class="status" role="status">正在读取服务器回放，缺少的分段会按需获取…</p>
+      <button id="retry" type="button" hidden>重试</button>
+    </div>
+    <section id="viewer" class="player" aria-label="飞行轨迹播放器" hidden>
+      <div class="transport">
+        <button id="play" type="button">播放</button>
+        <div class="timeline">
+          <input id="timeline" type="range" min="0" max="0" step="1" value="0" aria-label="回放时间">
+          <div class="time mono"><output id="time" for="timeline">00:00.0</output> <span>/ <span id="duration"></span></span></div>
+        </div>
+        <select id="rate" aria-label="播放倍速"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
+      </div>
+      <div class="playback-body">
+        <div class="scene">
+          <div class="plot">
+            <canvas id="plot" aria-label="空战坐标俯视图，蓝队和红队用不同颜色标记"></canvas>
+            <div class="zoom">
+              <button id="zoomOut" type="button" aria-label="缩小">−</button>
+              <button id="zoomIn" type="button" aria-label="放大">+</button>
+              <button id="fit" type="button">全局</button>
+            </div>
+          </div>
+          <div class="options">
+            <span id="blueCount" class="key blue"><i class="dot"></i><span>蓝队 0</span></span>
+            <span id="redCount" class="key red"><i class="dot"></i><span>红队 0</span></span>
+            <label><input id="trails" type="checkbox" checked>航迹尾线</label>
+            <label><input id="labels" type="checkbox">玩家名</label>
+            <label id="storeOption" class="store"><input id="stores" type="checkbox" checked><span id="storeLabel">导弹／火箭</span></label>
+            <span id="storeLegend" class="store-legend" hidden><span class="store-type store-radar">● 雷达</span><span class="store-type store-ir">◆ 红外</span><span class="store-type store-optical">▲ 光学</span><span class="store-type">▪ 未分类</span></span>
+            <label id="lockOption" hidden title="按雷达导引头记录的位置匹配玩家"><input id="lockLines" type="checkbox" checked>TRK 锁定线</label>
+            <span id="airRadarOption" class="radar-options" hidden>
+              <label>机载雷达 <select id="airRadarMode"><option value="all">所有玩家</option><option value="selected">选定玩家</option><option value="off">不显示</option></select></label>
+              <span id="airRadarLegend" class="radar-options"><span class="radar-key"><i></i>锁定</span><span class="radar-key"><i class="dashed"></i>TWS</span></span>
+            </span>
+            <label id="backgroundOption" hidden><input id="background" type="checkbox" checked>地形底图</label>
+            <label id="airfieldOption" hidden><input id="airfields" type="checkbox" checked>机场</label>
+            <label id="zoneOption" hidden><input id="zones" type="checkbox" checked>战区</label>
+          </div>
+          <div class="selection"><span id="selectedText">点选标记或名单可查看玩家</span><button id="center" type="button" hidden>定位</button></div>
+          <dl id="storeDetails" class="store-details mono" hidden>
+            <div><dt>发射玩家</dt><dd id="storeLauncher">—</dd></div>
+            <div><dt>载机</dt><dd id="storeAircraft">—</dd></div>
+            <div><dt>马赫数</dt><dd id="storeMach">—</dd></div>
+            <div><dt>已记录航程</dt><dd id="storeDistance">—</dd></div>
+            <div><dt>过载</dt><dd id="storeLoad">—</dd></div>
+            <div id="storeTargetRow" hidden><dt>锁定玩家</dt><dd id="storeTarget">—</dd></div>
+          </dl>
+        </div>
+        <aside class="roster" aria-labelledby="rosterHeading">
+          <div class="roster-title"><h2 id="rosterHeading">实时战绩</h2><span class="muted" title="仅统计可解析的玩家击毁事件">玩家交战</span></div>
+          <div class="score-labels"><i></i><span>玩家／载机</span><span>速度 km/h</span><span>击杀</span><span>阵亡</span></div>
+          <div id="roster" class="roster-list"></div>
+        </aside>
+      </div>
+    </section>
+  </main>
+  <script>
+    const $ = id => document.getElementById(id);
+    const session = decodeURIComponent(location.pathname.split('/').pop());
+    const searchedUID = new URLSearchParams(location.search).get('player');
+    const canvas = $('plot');
+    const ctx = canvas.getContext('2d');
+    const timeline = $('timeline');
+    const colors = {1: '#72c4ff', 2: '#ff9090', searched: '#dec382', squadmate: '#a3bda6'};
+    const storeColors = {radar: '#f6cb77', infrared: '#ef9b7e', optical: '#c9aaea', unknown: '#c1b9af'};
+    const storeKinds = {radar: '雷达制导', infrared: 'IR · 红外导引头', optical: '光学制导'};
+    const aircraftLimits = {gap: 1500, speed: 2500};
+    const lockLimits = {...aircraftLimits, gap: 500};
+    const storeLimits = {gap: 750, speed: 5000};
+    const number = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 0});
+    const seekerLabels = ['制导状态未知', 'TRK · 雷达导引头跟踪', '雷达导引头搜索', '雷达导引头状态切换', 'IR · 红外导引头'];
+    const featureNames = {airfield: '机场', reload_airfield: '补给机场', bombing: '轰炸区', capture: '占领区', rearm: '补给区', exit: '离场区'};
+    const pilots = new Map();
+    const active = new Map();
+    const visibleObjects = new Map();
+    let replay, selected, focusedPilot, bounds, duration = 0, time = 0;
+    let frame = 0, previousFrame = null, playing = false, scrubPointer = null, resumeAfterDrag = false;
+    let width = 0, height = 0, originX = 0, originZ = 0, zoom = 1;
+    let drag = null, markers = [], basemap = null;
+
+    $('back').href = '/?session=' + encodeURIComponent(session);
+
+    function clock(ms) {
+      const tenths = Math.floor(ms / 100);
+      return `${String(Math.floor(tenths / 600)).padStart(2, '0')}:${String(Math.floor(tenths / 10) % 60).padStart(2, '0')}.${tenths % 10}`;
+    }
+
+    function continuous(a, b, {gap, speed}) {
+      const elapsed = b[0] - a[0];
+      return elapsed <= gap && Math.hypot(b[1] - a[1], b[2] - a[2], b[3] - a[3]) <= speed * elapsed / 1000;
+    }
+
+    function pointAt(points, ms, limits) {
+      if (ms < points[0][0] || ms > points.at(-1)[0]) return null;
+      let lo = 0, hi = points.length - 1;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (points[mid][0] <= ms) lo = mid;
+        else hi = mid - 1;
+      }
+      const a = points[lo];
+      const next = points[lo + 1];
+      const b = next && continuous(a, next, limits) ? next : a;
+      const gap = b[0] - a[0];
+      if (gap === 0 && ms !== a[0]) return null;
+      const frac = gap > 0 ? (ms - a[0]) / gap : 0;
+      const headingStart = b === a && lo > 0 && continuous(points[lo - 1], a, limits) ? points[lo - 1] : a;
+      const dx = b[1] - headingStart[1], dz = b[3] - headingStart[3];
+      const seconds = (b[0] - headingStart[0]) / 1000;
+      return {x: a[1] + (b[1] - a[1]) * frac, y: a[2] + (b[2] - a[2]) * frac,
+              z: a[3] + (b[3] - a[3]) * frac, dx, dz, index: lo,
+              speed: seconds > 0 ? Math.hypot(dx, b[2] - headingStart[2], dz) / seconds : null};
+    }
+
+    function scale() {
+      return Math.min(Math.max(width - 54, 1) / bounds.spanX, Math.max(height - 54, 1) / bounds.spanZ) * zoom;
+    }
+
+    function screen(x, z, factor) {
+      return [width / 2 + (x - originX) * factor, height / 2 - (z - originZ) * factor];
+    }
+
+    function grid(factor) {
+      const ideal = 75 / factor;
+      const decade = 10 ** Math.floor(Math.log10(ideal));
+      const spacing = ([1, 2, 5, 10].find(n => n * decade >= ideal)) * decade;
+      const xmin = originX - width / (2 * factor), xmax = originX + width / (2 * factor);
+      const zmin = originZ - height / (2 * factor), zmax = originZ + height / (2 * factor);
+      ctx.strokeStyle = basemap && $('background').checked ? '#c5d8ec35' : '#233749';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = Math.ceil(xmin / spacing) * spacing; x <= xmax; x += spacing) {
+        const [sx] = screen(x, 0, factor);
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, height);
+      }
+      for (let z = Math.ceil(zmin / spacing) * spacing; z <= zmax; z += spacing) {
+        const [, sy] = screen(0, z, factor);
+        ctx.moveTo(0, sy);
+        ctx.lineTo(width, sy);
+      }
+      ctx.stroke();
+      const px = spacing * factor, unit = spacing >= 1000 ? `${spacing / 1000} km` : `${spacing} m`;
+      ctx.strokeStyle = '#9db3c7';
+      ctx.beginPath();
+      ctx.moveTo(14, height - 17);
+      ctx.lineTo(14 + px, height - 17);
+      ctx.stroke();
+      ctx.fillStyle = '#afc1d2';
+      ctx.font = '12px Segoe UI, sans-serif';
+      ctx.fillText(unit, 14, height - 23);
+      ctx.fillText('Z ↑ · X →', 14, 20);
+    }
+
+    function drawMap(factor) {
+      if (!basemap || !$('background').checked) return;
+      const [minX, minZ, maxX, maxZ] = basemap.bounds;
+      const [left, top] = screen(minX, maxZ, factor);
+      const [right, bottom] = screen(maxX, minZ, factor);
+      ctx.globalAlpha = 0.78;
+      ctx.drawImage(basemap.image, left, top, right - left, bottom - top);
+      ctx.globalAlpha = 1;
+    }
+
+    function label(text, x, y, fill) {
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = '#101923';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3.5;
+      ctx.font = '12px Segoe UI, Microsoft YaHei, sans-serif';
+      ctx.strokeText(text, x, y);
+      ctx.fillText(text, x, y);
+    }
+
+    function drawFeature(feature, index, factor) {
+      const airport = feature.kind === 'airfield' || feature.kind === 'reload_airfield';
+      if (time < feature.since_ms || !$(airport ? 'airfields' : 'zones').checked) return;
+      const uid = `feature:${index}`;
+      const name = featureNames[feature.kind];
+      const color = colors[feature.team] || '#dfd0ff';
+      const corner = feature.points.map(([x, z]) => screen(x, z, factor));
+      const [wx, wz] = feature.points.reduce(([x, z], point) => [x + point[0] / corner.length, z + point[1] / corner.length], [0, 0]);
+      const [x, y] = screen(wx, wz, factor);
+      const team = feature.team === 1 ? '蓝队' : feature.team === 2 ? '红队' : '';
+      visibleObjects.set(uid, {x: wx, z: wz, name: team + name});
+      markers.push({uid, x, y});
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      if (airport) {
+        ctx.moveTo(...corner[0]);
+        ctx.lineTo(...corner[1]);
+        ctx.strokeStyle = '#07121b';
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 7;
+        ctx.stroke();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+      } else if (corner.length > 1) {
+        ctx.moveTo(...corner[0]);
+        for (const c of corner.slice(1)) ctx.lineTo(...c);
+        ctx.closePath();
+      } else if (feature.radius) {
+        ctx.arc(x, y, feature.radius * factor, 0, Math.PI * 2);
+      }
+      if (!airport) {
+        ctx.globalAlpha = 0.18;
+        ctx.fill();
+        ctx.globalAlpha = 0.75;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y - 5);
+        ctx.lineTo(x + 5, y);
+        ctx.lineTo(x, y + 5);
+        ctx.lineTo(x - 5, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#101923';
+        ctx.stroke();
+      }
+      if (airport || uid === selected || zoom >= 2) label(name, x + 8, y - 6, color);
+      ctx.restore();
+    }
+
+    function tail(points, p, factor, span, limits) {
+      ctx.beginPath();
+      ctx.moveTo(...screen(p.x, p.z, factor));
+      let previous = points[p.index];
+      for (let i = p.index; i >= 0; i--) {
+        const [stamp, x, , z] = points[i];
+        if (stamp < time - span || !continuous(points[i], previous, limits)) break;
+        ctx.lineTo(...screen(x, z, factor));
+        previous = points[i];
+      }
+      ctx.stroke();
+    }
+
+    function aircraftAt(track) {
+      if (track.removed_ms && time >= track.removed_ms) return null;
+      const destroyed = Boolean(track.destroyed_ms && time >= track.destroyed_ms);
+      const points = track.points, last = points.at(-1)[0];
+      let p = pointAt(points, time, aircraftLimits);
+      if (!p && destroyed && (time <= last || track.removed_ms)) {
+        const index = countAt(points, time, point => point[0]) - 1;
+        if (index >= 0) p = pointAt(points, points[index][0], aircraftLimits);
+      }
+      return p && {...p, destroyed, vehicle: track.vehicle_name || track.vehicle};
+    }
+
+    function countAt(values, at, stamp = n => n) {
+      let lo = 0, hi = values.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (stamp(values[mid]) <= at) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    }
+
+    function lockTarget(trackers, at, estimate, launcher) {
+      if (!estimate.some(Boolean)) return null;
+      let best = Infinity, runnerUp = Infinity, target = null;
+      for (const track of trackers) {
+        if (track.uid === launcher || (track.removed_ms && at >= track.removed_ms)) continue;
+        const p = pointAt(track.points, at, lockLimits);
+        if (!p) continue;
+        const distance = Math.hypot(p.x - estimate[0], p.y - estimate[1], p.z - estimate[2]);
+        if (distance < best) {
+          runnerUp = best;
+          best = distance;
+          target = track.uid;
+        } else if (distance < runnerUp) {
+          runnerUp = distance;
+        }
+      }
+      return best <= 150 && runnerUp - best >= 75 ? target : null;
+    }
+
+    function paintStore(kind, chosen, x, y) {
+      const radius = chosen ? 4.5 : 3;
+      ctx.beginPath();
+      if (kind === 'infrared') {
+        ctx.moveTo(x, y - radius);
+        ctx.lineTo(x + radius, y);
+        ctx.lineTo(x, y + radius);
+        ctx.lineTo(x - radius, y);
+        ctx.closePath();
+      } else if (kind === 'optical') {
+        ctx.moveTo(x, y - radius);
+        ctx.lineTo(x + radius, y + radius * .7);
+        ctx.lineTo(x - radius, y + radius * .7);
+        ctx.closePath();
+      } else if (kind === 'radar') {
+        ctx.arc(x, y, radius - 0.4, 0, Math.PI * 2);
+      } else {
+        ctx.rect(x - radius * .65, y - radius * .65, radius * 1.3, radius * 1.3);
+      }
+      ctx.fill();
+      if (chosen) ctx.stroke();
+    }
+
+    function drawRadarLinks(factor, mode) {
+      if (mode === 'off') return;
+      const locks = [], scans = [];
+      for (const [uid, aircraft] of active) {
+        if (aircraft.destroyed || !aircraft.radar || (mode === 'selected' && uid !== focusedPilot)) continue;
+        const index = countAt(aircraft.radar, time, frame => frame.since_ms) - 1;
+        const sample = aircraft.radar[index];
+        if (!sample || time >= sample.until_ms) continue;
+        const lock = active.get(sample.lock);
+        if (lock && !lock.destroyed) locks.push([aircraft, lock]);
+        for (const targetUID of sample.tws || []) {
+          if (targetUID === sample.lock) continue;
+          const target = active.get(targetUID);
+          if (target && !target.destroyed) scans.push([aircraft, target]);
+        }
+      }
+      if (!locks.length && !scans.length) return;
+      ctx.save();
+      ctx.strokeStyle = '#a8de9e';
+      if (scans.length) {
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = mode === 'selected' ? .65 : .35;
+        ctx.setLineDash([4, 5]);
+        ctx.beginPath();
+        for (const [source, target] of scans) {
+          ctx.moveTo(...screen(source.x, source.z, factor));
+          ctx.lineTo(...screen(target.x, target.z, factor));
+        }
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.globalAlpha = .9;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (const [source, target] of locks) {
+        const [x, y] = screen(source.x, source.z, factor);
+        const [tx, ty] = screen(target.x, target.z, factor);
+        const distance = Math.hypot(tx - x, ty - y);
+        ctx.moveTo(x, y);
+        if (distance < 24) {
+          ctx.lineTo(tx, ty);
+          continue;
+        }
+        const dx = (tx - x) / distance, dy = (ty - y) / distance;
+        // Leave the arrowhead visible just outside the target icon.
+        const tipX = tx - dx * 12, tipY = ty - dy * 12;
+        ctx.lineTo(tipX, tipY);
+        ctx.moveTo(tipX - dx * 5 - dy * 3, tipY - dy * 5 + dx * 3);
+        ctx.lineTo(tipX, tipY);
+        ctx.lineTo(tipX - dx * 5 + dy * 3, tipY - dy * 5 - dx * 3);
+      }
+      if (locks.length) ctx.stroke();
+      ctx.restore();
+    }
+
+    function draw() {
+      if (!replay || !width || !height) return;
+      ctx.clearRect(0, 0, width, height);
+      const factor = scale();
+      drawMap(factor);
+      grid(factor);
+      active.clear();
+      visibleObjects.clear();
+      markers = [];
+      replay.features.forEach((feature, index) => drawFeature(feature, index, factor));
+      const teamCounts = {1: 0, 2: 0};
+      const aircraftToDraw = [], selectedTracks = [];
+      for (const track of replay.aircraft) {
+        const point = aircraftAt(track);
+        const pilot = pilots.get(track.uid);
+        if (!point || !pilot) continue;
+        if (!point.destroyed && active.get(track.uid)?.destroyed !== false) teamCounts[pilot.team]++;
+        if (!active.has(track.uid) || !point.destroyed) active.set(track.uid, {...point, radar: track.radar});
+        if (track.uid === focusedPilot) selectedTracks.push([track, point, pilot]);
+        else aircraftToDraw.push([track, point, pilot]);
+      }
+      drawRadarLinks(factor, $('airRadarMode').value);
+      for (const [track, point, pilot] of aircraftToDraw) drawAircraft(track, point, pilot, factor);
+      let activeStores = 0;
+      if ($('stores').checked) {
+        for (const [index, points] of replay.stores.entries()) {
+          const p = pointAt(points, time, storeLimits);
+          if (!p) continue;
+          activeStores++;
+          const uid = `store:${index}`;
+          const chosen = uid === selected;
+          const [at, , , , speed, seeker, lostFor, distance, load, ...estimate] = points[p.index];
+          const info = replay.store_info[index] || {};
+          const kind = info.kind || 'unknown';
+          const targetUID = seeker === 1 && lostFor === 0 && ($('lockLines').checked || chosen)
+            ? lockTarget(replay.aircraft, at, estimate, info.launcher_uid) : null;
+          const target = active.get(targetUID);
+          const name = info.model_name || info.model || '型号未知';
+          const color = storeColors[kind] || storeColors.unknown;
+          visibleObjects.set(uid, {...p, ...info, name, speed, seeker, lostFor, distance, load, targetUID});
+          const [x, y] = screen(p.x, p.z, factor);
+          if (target && $('lockLines').checked) {
+            ctx.save();
+            ctx.globalAlpha = chosen ? .85 : .45;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(...screen(target.x, target.z, factor));
+            ctx.stroke();
+            ctx.restore();
+          }
+          if (x < -25 || x > width + 25 || y < -25 || y > height + 25) continue;
+          markers.push({uid, x, y});
+          ctx.strokeStyle = ctx.fillStyle = color;
+          ctx.lineWidth = chosen ? 2 : 1;
+          ctx.globalAlpha = 0.58;
+          tail(points, p, factor, chosen ? 12000 : 3000, storeLimits);
+          ctx.globalAlpha = 1;
+          if (chosen) { ctx.strokeStyle = '#fff1e4'; ctx.lineWidth = 1; }
+          paintStore(kind, chosen, x, y);
+          if (focusedPilot && info.launcher_uid === focusedPilot) {
+            ctx.strokeStyle = '#d5f3ff';
+            ctx.lineWidth = 1.35;
+            ctx.beginPath();
+            ctx.arc(x, y, chosen ? 9 : 7, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          if (chosen) label(name, x + 8, y - 7, color);
+        }
+      }
+      for (const [track, point, pilot] of selectedTracks) drawAircraft(track, point, pilot, factor);
+      $('blueCount').lastElementChild.textContent = `蓝队 ${teamCounts[1]}`;
+      $('redCount').lastElementChild.textContent = `红队 ${teamCounts[2]}`;
+      $('storeLabel').textContent = $('stores').checked ? `导弹／火箭 ${activeStores}` : '导弹／火箭';
+      for (const [uid, pilot] of pilots) {
+        const point = active.get(uid);
+        pilot.button.classList.toggle('active', Boolean(point && !point.destroyed));
+        pilot.button.classList.toggle('destroyed', Boolean(point?.destroyed));
+        const track = pilot.tracks[countAt(pilot.tracks, time, track => track.points[0][0]) - 1];
+        const aircraft = point?.vehicle || track?.vehicle_name || track?.vehicle || '—';
+        const speed = point?.destroyed ? '已击毁' : point?.speed != null ? number.format(point.speed * 3.6) : '—';
+        setText(pilot.aircraft, aircraft);
+        setText(pilot.state, speed);
+        setText(pilot.kills, String(countAt(pilot.kills_ms || [], time)));
+        setText(pilot.deaths, String(countAt(pilot.deaths_ms || [], time)));
+      }
+      showSelection();
+    }
+
+    function drawAircraft(track, p, pilot, factor) {
+      const color = colors[pilot.highlight] || colors[pilot.team];
+      const highlighted = track.uid === focusedPilot;
+      const opacity = p.destroyed ? .35 : 1;
+      if ($('trails').checked) {
+        ctx.globalAlpha = (highlighted ? 0.9 : 0.52) * opacity;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = highlighted ? 2 : 1.35;
+        tail(track.points, p, factor, highlighted ? 30000 : 12000, aircraftLimits);
+        ctx.globalAlpha = 1;
+      }
+      const [x, y] = screen(p.x, p.z, factor);
+      if (x < -15 || x > width + 15 || y < -15 || y > height + 15) return;
+      markers.push({uid: track.uid, x, y});
+      ctx.globalAlpha = opacity;
+      if (highlighted) {
+        ctx.strokeStyle = '#f4f8fc';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.arc(x, y, 12, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.atan2(p.dx, p.dz));
+      ctx.fillStyle = color;
+      ctx.strokeStyle = '#101923';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(0, -7);
+      ctx.lineTo(5.5, 5.5);
+      ctx.lineTo(0, 3);
+      ctx.lineTo(-5.5, 5.5);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fill();
+      ctx.restore();
+      if (highlighted || pilot.highlight || $('labels').checked) {
+        label(pilot.name, x + 9, y - 8, color);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function showSelection() {
+      const pilot = pilots.get(selected);
+      const point = active.get(selected);
+      const object = visibleObjects.get(selected);
+      let text = !pilot ? '点选飞机、弹体或地面标记查看详情' : point
+        ? [pilot.name, point.vehicle || '载机未知', point.destroyed ? '已击毁' : '',
+            `高度 ${number.format(point.y)} m`, !point.destroyed && point.speed != null ? `速度 ${number.format(point.speed * 3.6)} km/h` : ''].filter(Boolean).join(' · ')
+        : `${pilot.name} · 此时无坐标`;
+      const storeSelected = Boolean(object && selected.startsWith('store:'));
+      $('storeDetails').hidden = !storeSelected;
+      if (object) {
+        const details = [object.name];
+        if (storeSelected) {
+          if (object.speed >= 0) details.push(`${number.format(object.speed)} m/s`);
+          details.push(object.seeker ? seekerLabels[object.seeker] : (storeKinds[object.kind] || seekerLabels[0]));
+          if (object.lostFor > 0) details.push(`失锁 ${object.lostFor.toFixed(2)} s`);
+          const soundSpeed = Math.sqrt(1.4 * 287.05 * (288.15 - .0065 * Math.max(0, Math.min(11000, object.y))));
+          setText($('storeMach'), object.speed >= 0 ? (object.speed / soundSpeed).toFixed(2) : '—');
+          setText($('storeDistance'), object.distance >= 0 ? `${(object.distance / 1000).toFixed(2)} km` : '—');
+          setText($('storeLoad'), object.load >= 0 ? `${object.load.toFixed(1)} g` : '—');
+          setText($('storeLauncher'), pilots.get(object.launcher_uid)?.name || '未知');
+          setText($('storeAircraft'), object.aircraft_name || object.aircraft || '未知');
+          $('storeTargetRow').hidden = !(object.seeker === 1 && object.lostFor === 0);
+          setText($('storeTarget'), pilots.get(object.targetUID)?.name || '未识别');
+        } else {
+          details.push(`X ${number.format(object.x)} m`, `Z ${number.format(object.z)} m`);
+        }
+        text = details.join(' · ');
+      } else if (selected && !pilot) {
+        text = '所选标记在此时无位置';
+      }
+      if ($('selectedText').textContent !== text) $('selectedText').textContent = text;
+      $('center').hidden = !(point || object);
+    }
+
+    function setText(element, text) {
+      if (element.textContent !== text) element.textContent = text;
+    }
+
+    function select(uid) {
+      if (pilots.has(uid)) {
+        focusedPilot = selected === uid ? null : uid;
+        selected = focusedPilot;
+      } else {
+        selected = selected === uid ? focusedPilot : uid;
+      }
+      for (const [id, pilot] of pilots) pilot.button.setAttribute('aria-pressed', String(id === focusedPilot));
+      draw();
+    }
+
+    function seek(next) {
+      time = Math.max(0, Math.min(duration, next));
+      const elapsed = clock(time);
+      timeline.value = String(Math.round(time));
+      timeline.setAttribute('aria-valuetext', elapsed);
+      $('time').value = elapsed;
+      draw();
+    }
+
+    function animate(now) {
+      if (!playing) return;
+      if (previousFrame !== null) seek(time + (now - previousFrame) * Number($('rate').value));
+      previousFrame = now;
+      if (time >= duration) pause();
+      else frame = requestAnimationFrame(animate);
+    }
+
+    function play() {
+      if (playing) return;
+      if (time >= duration) seek(bounds.first);
+      previousFrame = null;
+      playing = true;
+      $('play').textContent = '暂停';
+      frame = requestAnimationFrame(animate);
+    }
+
+    function pause() {
+      cancelAnimationFrame(frame);
+      previousFrame = null;
+      playing = false;
+      $('play').textContent = '播放';
+    }
+
+    function finishScrub(event) {
+      if (scrubPointer !== event.pointerId) return;
+      scrubPointer = null;
+      if (resumeAfterDrag && time < duration) play();
+    }
+
+    function resize() {
+      if (!replay) return;
+      width = canvas.clientWidth;
+      height = canvas.clientHeight;
+      const deviceScale = window.devicePixelRatio || 1;
+      canvas.width = Math.round(width * deviceScale);
+      canvas.height = Math.round(height * deviceScale);
+      ctx.setTransform(deviceScale, 0, 0, deviceScale, 0, 0);
+      draw();
+    }
+
+    function fit() {
+      originX = bounds.x;
+      originZ = bounds.z;
+      zoom = 1;
+      draw();
+    }
+
+    function zoomView(multiplier, x = width / 2, y = height / 2) {
+      const old = scale();
+      zoom = Math.max(1, Math.min(32, zoom * multiplier));
+      const next = scale();
+      originX += (x - width / 2) * (1 / old - 1 / next);
+      originZ -= (y - height / 2) * (1 / old - 1 / next);
+      draw();
+    }
+
+    function initPlayback(data, terrain) {
+      const first = Math.min(...data.aircraft.map(track => track.points[0][0]));
+      if (!Number.isFinite(first)) throw Error('这场回放没有能关联到玩家的飞机坐标。');
+      let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+      for (const points of [...data.aircraft.map(track => track.points), ...data.stores]) {
+        for (const [, x, , z] of points) {
+          minX = Math.min(minX, x);
+          minZ = Math.min(minZ, z);
+          maxX = Math.max(maxX, x);
+          maxZ = Math.max(maxZ, z);
+        }
+      }
+      basemap = terrain;
+      if (basemap) {
+        const [left, bottom, right, top] = basemap.bounds;
+        minX = Math.min(minX, left);
+        minZ = Math.min(minZ, bottom);
+        maxX = Math.max(maxX, right);
+        maxZ = Math.max(maxZ, top);
+      }
+      for (const feature of data.features) {
+        for (const [x, z] of feature.points) {
+          minX = Math.min(minX, x);
+          minZ = Math.min(minZ, z);
+          maxX = Math.max(maxX, x);
+          maxZ = Math.max(maxZ, z);
+        }
+      }
+      bounds = {x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, spanX: Math.max(200, maxX - minX), spanZ: Math.max(200, maxZ - minZ), first};
+      const tracksByPlayer = new Map();
+      for (const track of data.aircraft) {
+        if (!tracksByPlayer.has(track.uid)) tracksByPlayer.set(track.uid, []);
+        tracksByPlayer.get(track.uid).push(track);
+      }
+      for (const tracks of tracksByPlayer.values()) tracks.sort((a, b) => a.points[0][0] - b.points[0][0]);
+      const searched = data.players.find(player => player.uid === searchedUID);
+      pilots.clear();
+      $('roster').replaceChildren();
+      for (const team of [1, 2]) {
+        const title = document.createElement('div');
+        title.className = 'team-label ' + (team === 1 ? 'blue' : 'red');
+        title.textContent = team === 1 ? '蓝队' : '红队';
+        $('roster').append(title);
+        for (const player of data.players.filter(p => p.team === team).sort((a, b) => a.name.localeCompare(b.name))) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          const highlight = player === searched ? 'searched'
+            : searched?.squad_id && searched.squad_id === player.squad_id && searched.team === player.team ? 'squadmate' : '';
+          button.className = highlight ? `pilot ${highlight}` : 'pilot';
+          button.setAttribute('aria-pressed', 'false');
+          const dot = document.createElement('i');
+          dot.className = 'dot ' + (highlight || (team === 1 ? 'blue' : 'red'));
+          const identity = document.createElement('span');
+          identity.className = 'identity';
+          const name = document.createElement('span');
+          name.className = 'name';
+          name.textContent = player.name || player.uid;
+          button.title = name.textContent;
+          const aircraft = document.createElement('span');
+          aircraft.className = 'aircraft-name';
+          identity.append(name, aircraft);
+          const state = document.createElement('span');
+          state.className = 'pilot-state mono';
+          state.title = '由回放坐标计算的对地速度';
+          const kills = document.createElement('span');
+          const deaths = document.createElement('span');
+          kills.className = deaths.className = 'pilot-stat mono';
+          kills.title = '玩家击杀';
+          deaths.title = '阵亡';
+          button.append(dot, identity, state, kills, deaths);
+          button.onclick = () => select(player.uid);
+          $('roster').append(button);
+          pilots.set(player.uid, {...player, name: name.textContent, button, state, aircraft, highlight, kills, deaths, tracks: tracksByPlayer.get(player.uid) || []});
+        }
+      }
+      replay = data;
+      duration = data.duration_ms;
+      timeline.max = String(duration);
+      $('duration').textContent = clock(duration);
+      $('mapName').textContent = data.map || data.sid;
+      const issues = data.flight_errors || data.store_errors ? ' · 部分数据包无法读取' : '';
+      $('coverage').textContent = `${tracksByPlayer.size} / ${data.players.length} 名玩家有轨迹${issues}`;
+      $('storeOption').hidden = data.stores.length === 0;
+      $('storeLegend').hidden = data.stores.length === 0;
+      $('lockOption').hidden = !data.store_info.some(store => store.kind === 'radar');
+      $('airRadarOption').hidden = !data.aircraft.some(track => track.radar?.length);
+      $('stores').checked = data.stores.length > 0;
+      $('backgroundOption').hidden = !basemap;
+      $('airfieldOption').hidden = !data.features.some(f => f.kind.endsWith('airfield'));
+      $('zoneOption').hidden = !data.features.some(f => !f.kind.endsWith('airfield'));
+      $('loading').hidden = true;
+      $('viewer').hidden = false;
+      fit();
+      seek(first);
+      resize();
+    }
+
+    async function loadTerrain(level) {
+      if (!level) return null;
+      try {
+        const response = await fetch(`/api/flight-map/${encodeURIComponent(level)}`);
+        if (!response.ok) return null;
+        const terrain = await response.json();
+        const image = new Image();
+        image.src = terrain.image;
+        await image.decode();
+        return {...terrain, image};
+      } catch {
+        return null;
+      }
+    }
+
+    async function load() {
+      $('retry').hidden = true;
+      $('status').classList.remove('error');
+      $('status').textContent = '正在读取服务器回放，缺少的分段会按需获取…';
+      try {
+        const response = await fetch(`/api/replay/${encodeURIComponent(session)}/flight-tracks`);
+        const data = await response.json();
+        if (!response.ok) throw Error(typeof data.detail === 'string' ? data.detail : `HTTP ${response.status}`);
+        initPlayback(data, await loadTerrain(data.level));
+      } catch (error) {
+        $('status').classList.add('error');
+        $('status').textContent = error.message;
+        $('retry').hidden = false;
+      }
+    }
+
+    $('retry').onclick = load;
+    $('play').onclick = () => playing ? pause() : play();
+    timeline.oninput = () => { previousFrame = null; seek(Number(timeline.value)); };
+    timeline.onpointerdown = event => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      scrubPointer = event.pointerId;
+      resumeAfterDrag = playing;
+      pause();
+    };
+    window.addEventListener('pointerup', finishScrub);
+    window.addEventListener('pointercancel', finishScrub);
+    timeline.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      previousFrame = null;
+      seek(time + (event.key === 'ArrowLeft' ? -1000 : 1000));
+    });
+    for (const id of ['labels', 'trails', 'stores', 'lockLines', 'background', 'airfields', 'zones']) $(id).onchange = draw;
+    $('airRadarMode').onchange = () => {
+      $('airRadarLegend').hidden = $('airRadarMode').value === 'off';
+      draw();
+    };
+    $('zoomIn').onclick = () => zoomView(1.4);
+    $('zoomOut').onclick = () => zoomView(1 / 1.4);
+    $('fit').onclick = fit;
+    $('center').onclick = () => {
+      const point = active.get(selected) || visibleObjects.get(selected);
+      if (point) { originX = point.x; originZ = point.z; draw(); }
+    };
+    canvas.addEventListener('wheel', event => {
+      if (event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      zoomView(event.deltaY < 0 ? 1.16 : 1 / 1.16, event.clientX - rect.left, event.clientY - rect.top);
+    }, {passive: false});
+    canvas.onpointerdown = event => {
+      if (event.button !== 0 || drag) return;
+      drag = {x: event.clientX, y: event.clientY, startX: originX, startZ: originZ};
+      canvas.setPointerCapture(event.pointerId);
+    };
+    canvas.onpointermove = event => {
+      if (!drag) return;
+      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      drag.moved = true;
+      canvas.classList.add('dragging');
+      originX = drag.startX - dx / scale();
+      originZ = drag.startZ + dy / scale();
+      draw();
+    };
+    canvas.onpointerup = event => {
+      if (drag && !drag.moved) {
+        const rect = canvas.getBoundingClientRect();
+        const x = event.clientX - rect.left, y = event.clientY - rect.top;
+        let clicked = null, distance = 11;
+        for (const marker of markers) {
+          const delta = Math.hypot(marker.x - x, marker.y - y);
+          if (delta >= distance) continue;
+          clicked = marker;
+          distance = delta;
+        }
+        if (clicked) select(clicked.uid);
+      }
+      drag = null;
+      canvas.classList.remove('dragging');
+    };
+    canvas.onlostpointercapture = canvas.onpointercancel = () => {
+      drag = null;
+      canvas.classList.remove('dragging');
+    };
+    new ResizeObserver(resize).observe(canvas);
+    load();
+  </script>
+</body>
+</html>

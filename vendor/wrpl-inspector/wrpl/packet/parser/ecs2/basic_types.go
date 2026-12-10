@@ -66,6 +66,8 @@ type UnitStorage struct {
 	Raw []byte
 }
 
-type Rocket struct { // dummy
-	Womp uint8
+type Rocket struct {
+	OwnerEID  uint64
+	WeaponRef uint32
+	Start     [3]float64
 }

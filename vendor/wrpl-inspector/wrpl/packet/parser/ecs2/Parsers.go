@@ -2,6 +2,7 @@ package packetecs2
 
 import (
 	"encoding/binary"
+	"math"
 
 	"unsafe"
 
@@ -351,7 +352,7 @@ func RocketSerializer(r *danet.BitReader, ctx *PacketECSParser) (ret any, err er
 	if err != nil {
 		return nil, err
 	}
-	_, err = packet.ReadEID(r)
+	owner, err := packet.ReadEID(r)
 	if err != nil {
 		return nil, err
 	}
@@ -363,11 +364,20 @@ func RocketSerializer(r *danet.BitReader, ctx *PacketECSParser) (ret any, err er
 	if err != nil {
 		return nil, err
 	}
-	r.IgnoreBits(792)
-	// _, err = r.ReadBits(792)
-	// if err != nil {
-	// 	return nil, err
-	// }
+	r.IgnoreBytes(4)
+	weapon, err := r.ReadU32LE()
+	if err != nil {
+		return nil, err
+	}
+	rocket := Rocket{OwnerEID: owner, WeaponRef: weapon}
+	for i := range rocket.Start {
+		value, err := r.ReadU32LE()
+		if err != nil {
+			return nil, err
+		}
+		rocket.Start[i] = float64(math.Float32frombits(value))
+	}
+	r.IgnoreBits(632)
 
 	temp1, err := r.ReadBytes(2)
 	if err != nil {
@@ -408,7 +418,6 @@ func RocketSerializer(r *danet.BitReader, ctx *PacketECSParser) (ret any, err er
 	// 	return nil, err
 	// }
 
-	var rocket Rocket
 	return rocket, nil
 }
 

@@ -38,9 +38,21 @@
 
 关闭程序：直接关闭运行 `start.bat` 的命令窗口（右上角 X），或双击 `stop.bat`，无需输入确认。若用 `Ctrl+C`，Windows 命令提示符可能询问“Terminate batch job (Y/N)?”；这是批处理自身的提示。关闭浏览器标签不会停止服务。旧版服务可能仍占用 8765 端口；请使用上面的 8766 地址。
 
+## 2D 飞行轨迹
+
+打开空战对局详情，点击「播放 2D 飞行轨迹」。搜索命中的玩家用低饱和黄色标记，其手动组队队友用绿色标记。右侧名单显示载机、按坐标估算的对地速度，以及随播放时间变化的玩家击杀和阵亡。飞机击毁后变暗，在实体移除或最后一个模型坐标之后消失。时间条在暂停或播放时都可拖动，播放中松手后会从新位置继续。支持 0.5×–8× 倍速、缩放和拖动视野。
+
+播放时优先使用本地服务器回放，按需获取缺失的分段。页面显示有轨迹的玩家人数，断开的坐标段会保留间隔。
+
+地形底图按关卡定义的 `mapCoord0` / `mapCoord1` 四至绘制，左上对应最小 X、最大 Z，轨迹和标记使用同一世界坐标投影。地图目录见 `static/flight_map_bounds.json`。本地 `cache/flight_maps/` 中有对应高清图时优先显示，否则使用 WT-Plotter 随附且已校验取景范围的地图。机场跑道端点和轰炸区、占领区、补给区、离场区的位置来自该场回放，地图层可以单独开关。
+
+雷达弹用黄色圆点，红外弹用橙色菱形，其他已识别的光学制导弹体用紫色三角形。点选弹体可查看型号、发射玩家、载机、速度、已记录的三维航程，以及估算的马赫数和横向过载。可用的导引头记录会显示雷达搜索、TRK、状态切换或失锁计时。开启「TRK 锁定线」后，导引头目标坐标能唯一匹配到玩家时会画出虚线。型号解析使用本机游戏的 `aces.vromfs.bin`，安装目录默认 `C:\Games\WarThunder`，也可通过 `WTSTAT_GAME_DIR` 指定。
+
+选定玩家后，该玩家发射的弹体会加一圈高亮。机载雷达的绿色实线表示单目标锁定，绿色虚线表示 TWS 点迹。可显示所有玩家的雷达连线、只显示选定玩家发出的连线，或关闭连线。雷达模式也通过本机游戏配置解析。
+
 ## Wiki 载具资料表
 
-`wiki_vehicles` SQLite 表和 `data/wiki_vehicles.csv` 收录官方 Wiki 当前 sitemap 的全部 3,256 个载具。字段包括名称、内部代码、分类、`vehicle_role`（Wiki 的游戏角色）、所属科技树、Wiki 的 Operator（游戏显示的现实所属国）以及 BR。Wiki 的游戏角色包括 Fighter、Strike aircraft、SPAA、Medium tank 等；它把 M1A2 一类现实中的主战坦克归为 Medium tank，因此本表沿用 Wiki 原词，不推断“主战坦克”。`br_ab`、`br_rb`、`br_sb` 是该分类的街机、历史、全真权重；飞机的这三列是空战，另有 `br_ground_rb`、`br_ground_sb` 表示飞机用于陆战时的权重。其他分类没有额外陆战列；Wiki 不提供的值为空。注意 Operator 与科技树可能不同，例如荷兰 F-16AM 属于法国科技树。
+`wiki_vehicles` SQLite 表和 `data/wiki_vehicles.csv` 收录官方 Wiki 当前 sitemap 的全部 3,295 个载具。字段包括名称、内部代码、分类、`vehicle_role`（Wiki 的游戏角色）、所属科技树、Wiki 的 Operator（游戏显示的现实所属国）以及 BR。Wiki 的游戏角色包括 Fighter、Strike aircraft、SPAA、Medium tank 等；它把 M1A2 一类现实中的主战坦克归为 Medium tank，因此本表沿用 Wiki 原词，不推断“主战坦克”。`br_ab`、`br_rb`、`br_sb` 是该分类的街机、历史、全真权重；飞机的这三列是空战，另有 `br_ground_rb`、`br_ground_sb` 表示飞机用于陆战时的权重。其他分类没有额外陆战列；Wiki 不提供的值为空。注意 Operator 与科技树可能不同，例如荷兰 F-16AM 属于法国科技树。
 
 更新资料：运行 `.venv\Scripts\python.exe scripts\update_wiki_vehicles.py`。程序只读取 Wiki 的五个公开分类页及一个 sitemap；24 小时内复用保存在 `cache/wiki/` 的页面。`--refresh` 强制获取新页面，`--offline` 仅凭缓存重建表格。仓库附带的 CSV 会在程序启动时同步到本地 SQLite，供载具名称、类别与资料页使用；对局权重取自 Replay，不会因 Wiki 表更新而改变。
 

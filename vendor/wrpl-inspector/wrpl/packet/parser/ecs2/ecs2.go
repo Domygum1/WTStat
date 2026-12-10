@@ -44,6 +44,8 @@ type Message struct {
 	Template TemplateIdx
 	Data     []byte
 	Parsed   []any
+	Replaced *Entity `json:"-"`
+	Rocket   *Rocket `json:"-"`
 }
 
 type ParsedPacketECS struct {
@@ -57,6 +59,7 @@ type ParsedPacketECS struct {
 	MessageCount     byte
 	Messages         []*Message
 	MessageErrors    []string
+	Removed          []*Entity `json:"-"`
 }
 
 type TemplateIdx uint16
@@ -281,6 +284,9 @@ func (p *PacketECSParser) ParseECSConstructMessage(r *danet.BitReader) (ret *Mes
 	if err != nil {
 		return ret, fmt.Errorf("parsing entity: %w", err)
 	}
+	if rocket, ok := GetObjectData[Rocket](&entitiy.Data, "rocket_component"); ok {
+		ret.Rocket = &rocket
+	}
 	// A zero component count is not success when most of the construction
 	// blob remains unread. Do not publish a partially decoded entity.
 	if remaining := len(ret.Data)*8 - br.BitOffset; remaining >= 8 {
@@ -291,6 +297,7 @@ func (p *PacketECSParser) ParseECSConstructMessage(r *danet.BitReader) (ret *Mes
 		return ret, nil
 	}
 	eid := EntityID(ret.EID)
+	ret.Replaced, _ = p.Mgr.GetEntity(eid)
 	p.Mgr.AddEntity(eid, entitiy)
 	ret.Parsed = append(ret.Parsed, entitiy)
 	return
@@ -350,7 +357,13 @@ func (p *PacketECSParser) Parse(pk *packet.Packet) (any, error) {
 			if err != nil {
 				return nil, fmt.Errorf("reading ECS destruction EID: %w", err)
 			}
-			p.Mgr.RemoveEntity(EntityID(eid))
+			id := EntityID(eid)
+			if p.Mgr.IDs[id.Index()] == id {
+				if entity, ok := p.Mgr.GetEntity(id); ok {
+					dat.Removed = append(dat.Removed, entity)
+				}
+			}
+			p.Mgr.RemoveEntity(id)
 		}
 	}
 	p.Messages = append(p.Messages, *dat)

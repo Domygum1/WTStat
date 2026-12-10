@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/maxsupermanhd/wrpl-inspector/v3/wrpl"
 	"github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/carve"
@@ -12,6 +13,24 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "--flight-tracks" {
+		replay, err := readFlightTracks(os.Args[2], os.Args[3])
+		if errors.Is(err, errReplayIncomplete) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(3)
+		}
+		if errors.Is(err, errNotAirBattle) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(4)
+		}
+		if err != nil {
+			fail(err)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(replay); err != nil {
+			fail(err)
+		}
+		return
+	}
 	if len(os.Args) == 4 && os.Args[1] == "--carve" {
 		carveDir(os.Args[2], os.Args[3], "carve", projectPath("data", "wiki_vehicles.csv"))
 		return
@@ -29,7 +48,7 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: wtstat_results FILE... | --carve DIR HASHES | --json DIR [VEHICLE_CSV] | --battle-log DIR")
+		fmt.Fprintln(os.Stderr, "usage: wtstat_results FILE... | --carve DIR HASHES | --json DIR [VEHICLE_CSV] | --battle-log DIR | --flight-tracks DIR HASHES")
 		os.Exit(2)
 	}
 	data := map[string]any{}
