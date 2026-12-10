@@ -159,8 +159,8 @@ func (r *flightReader) radarTarget(source *flightTrack, contact uint32, stamp ui
 		return ""
 	}
 	entity, _ := r.ecs.Mgr.GetEntityByUid(int32(uint16(contact)))
-	target := r.aircraft[entity]
-	if target == nil || target.PlayerUID == source.PlayerUID ||
+	target := r.tracks[entity]
+	if target == nil || target.Ground || target.PlayerUID == source.PlayerUID ||
 		(target.Destroyed != 0 && target.Destroyed <= stamp) || (target.Removed != 0 && target.Removed <= stamp) {
 		return ""
 	}

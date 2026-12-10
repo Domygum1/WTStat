@@ -212,35 +212,36 @@ if __name__ == "__main__":
     if args.level.is_dir():
         paths = sorted(path for path in args.level.glob("*.bin") if path.stem in bounds and
                        (not path.stem.startswith(("avg_", "avn_")) or path.stem in args.include))
-    for level in paths:
-        destination = cache / f"{level.stem}.wth"
-        if level.stem not in bounds:
-            print(f"{level.stem}: no calibrated map bounds")
-            continue
+    maps = [(level, name) for level in paths for name in (level.stem, f"{level.stem}_tankmap") if name in bounds]
+    if not maps:
+        print(f"{args.level.name}: no calibrated map bounds")
+    for level, name in maps:
+        destination = cache / f"{name}.wth"
         image = destination.with_suffix(".webp")
-        if level.stem in catalog.get("local_images_only", ()) and not image.is_file():
+        if name in catalog.get("local_images_only", ()) and not image.is_file():
             try:
                 cache.mkdir(parents=True, exist_ok=True)
                 with TemporaryDirectory(dir=cache) as tmp:
                     scratch = Path(tmp)
                     temporary = scratch / image.name
-                    export_map_texture(level.resolve().parent.parent, level.stem, temporary,
+                    asset = name if name.endswith("_tankmap") else f"{name}_map"
+                    export_map_texture(level.resolve().parent.parent, asset, temporary,
                                        lambda payload, size: decompress_oodle(ooz, payload, size, scratch))
                     temporary.replace(image)
             except ImportError:
-                print(f"{level.stem}: install Pillow to export the matching map image")
+                print(f"{name}: install Pillow to export the matching map image")
             except (ValueError, OSError, struct.error, subprocess.CalledProcessError) as error:
                 reason = f"Oodle exit code {error.returncode}" if isinstance(error, subprocess.CalledProcessError) else error
-                print(f"{level.stem}: map image unavailable ({reason})")
+                print(f"{name}: map image unavailable ({reason})")
         try:
-            method, source, native_step = prepare_terrain(level, bounds[level.stem], ooz, args.step)
+            method, source, native_step = prepare_terrain(level, bounds[name], ooz, args.step)
             if method == "HM2":
                 columns, rows = export_grid(source, destination, native_step)
             else:
-                columns, rows = export_landmesh(source, bounds[level.stem], destination)
-            print(f"{level.stem}: {method}, {columns}x{rows}")
+                columns, rows = export_landmesh(source, bounds[name], destination)
+            print(f"{name}: {method}, {columns}x{rows}")
         except (ValueError, OSError, struct.error, subprocess.CalledProcessError) as error:
-            if len(paths) == 1:
+            if len(maps) == 1:
                 raise
             reason = f"Oodle exit code {error.returncode}" if isinstance(error, subprocess.CalledProcessError) else error
-            print(f"{level.stem}: {reason}")
+            print(f"{name}: {reason}")

@@ -23,8 +23,8 @@ import (
 )
 
 var (
-	errReplayIncomplete = errors.New("incomplete server replay")
-	errNotAirBattle     = errors.New("flight playback requires an air battle")
+	errReplayIncomplete  = errors.New("incomplete server replay")
+	errUnsupportedBattle = errors.New("playback requires an air or ground battle")
 )
 
 // Each point carries time in milliseconds, world X/Y/Z, and packed Euler angles.
@@ -36,6 +36,7 @@ type flightViewPoint [3]int64
 type flightTrack struct {
 	PlayerUID string              `json:"uid"`
 	Vehicle   string              `json:"vehicle"`
+	Ground    bool                `json:"ground,omitempty"`
 	Points    []flightPoint       `json:"points"`
 	Destroyed uint32              `json:"destroyed_ms,omitempty"`
 	Removed   uint32              `json:"removed_ms,omitempty"`
@@ -56,13 +57,16 @@ type flightReplay struct {
 	SessionID    string           `json:"sid"`
 	Map          string           `json:"map"`
 	Level        string           `json:"level"`
+	BattleGroup  string           `json:"battle_group"`
 	Duration     uint32           `json:"duration_ms"`
 	Players      []flightPlayer   `json:"players"`
 	Aircraft     []*flightTrack   `json:"aircraft"`
+	Ground       []*flightTrack   `json:"ground,omitempty"`
 	Stores       [][]storePoint   `json:"stores"`
 	StoreInfo    []storeInfo      `json:"store_info"`
 	Features     []missionFeature `json:"features"`
 	FlightErrors int              `json:"flight_errors"`
+	GroundErrors int              `json:"ground_errors,omitempty"`
 	StoreErrors  int              `json:"store_errors"`
 }
 
@@ -70,7 +74,8 @@ type flightReader struct {
 	matcher      *packet.ParserMatcher
 	slots        *packetslot.PacketSlotParser
 	model        packetfm.PacketFlightModelParser
-	aircraft     map[*packetecs2.Entity]*flightTrack
+	tracks       map[*packetecs2.Entity]*flightTrack
+	ground       groundSyncReader
 	cameraOwners map[uint64]*packetecs2.Entity
 	stores       map[uint32][]storeSample
 	launches     map[uint32][]storeLaunch
@@ -111,7 +116,7 @@ func readFlightTracks(dir, hashes string) (*flightReplay, error) {
 		slots:        slots,
 		ecs:          ecs,
 		model:        packetfm.PacketFlightModelParser{ECS: &ecs.Mgr},
-		aircraft:     make(map[*packetecs2.Entity]*flightTrack),
+		tracks:       make(map[*packetecs2.Entity]*flightTrack),
 		cameraOwners: make(map[uint64]*packetecs2.Entity),
 		stores:       make(map[uint32][]storeSample),
 		launches:     make(map[uint32][]storeLaunch),
@@ -157,13 +162,12 @@ func readFlightTracks(dir, hashes string) (*flightReplay, error) {
 			killer.Kills = append(killer.Kills, event.time)
 		}
 	}
-	valid := reader.output.Aircraft[:0]
-	for _, track := range reader.output.Aircraft {
-		if _, ok := knownPlayers[track.PlayerUID]; ok && len(track.Points) > 0 {
-			valid = append(valid, track)
-		}
+	for _, tracks := range []*[]*flightTrack{&reader.output.Aircraft, &reader.output.Ground} {
+		*tracks = slices.DeleteFunc(*tracks, func(track *flightTrack) bool {
+			_, known := knownPlayers[track.PlayerUID]
+			return !known || len(track.Points) == 0
+		})
 	}
-	reader.output.Aircraft = valid
 	for _, id := range slices.Sorted(maps.Keys(reader.stores)) {
 		samples := reader.stores[id]
 		if len(samples) >= 2 {
@@ -211,9 +215,12 @@ func (r *flightReader) readPart(path string, part, last int) (map[string]any, er
 	}
 	sid := replay.Header.SessionHEX()
 	if part == 0 {
-		if _, group := replayModeAndGroup(replay.Header); group != "aircraft" {
-			return nil, errNotAirBattle
+		_, battleGroup := replayModeAndGroup(replay.Header)
+		group, _ := battleGroup.(string)
+		if group != "aircraft" && group != "tank" {
+			return nil, errUnsupportedBattle
 		}
+		r.output.BattleGroup = group
 		r.output.SessionID = sid
 		level := strings.TrimRight(string(replay.Header.Raw_Level[:]), "\x00")
 		r.output.Level = strings.TrimSuffix(filepath.Base(level), ".bin")
@@ -243,7 +250,10 @@ func (r *flightReader) readPart(path string, part, last int) (map[string]any, er
 		case 4:
 			r.readEvents(&pkt)
 			r.mission.read(&pkt)
-			r.readAircraftView(&pkt)
+			r.readUnitView(&pkt)
+			if r.output.BattleGroup == "tank" {
+				r.readGround(&pkt)
+			}
 			if isStoreSync(pkt.PacketPayload) {
 				if err := readStoreSync(pkt.PacketPayload[4:], pkt.CurrentTime, r.stores); err != nil {
 					r.output.StoreErrors++
@@ -288,10 +298,10 @@ func (r *flightReader) readAircraft(pkt *packet.Packet) {
 		if vehicle == "dummy_plane" {
 			continue
 		}
-		track := r.aircraft[entity]
+		track := r.tracks[entity]
 		if track == nil || track.PlayerUID != uid {
 			track = &flightTrack{PlayerUID: uid, Vehicle: vehicle}
-			r.aircraft[entity] = track
+			r.tracks[entity] = track
 			r.output.Aircraft = append(r.output.Aircraft, track)
 		}
 		track.Points = appendFlightPoint(track.Points, pkt.CurrentTime, float64(data.PosX), float64(data.PosY), float64(data.PosZ), data.EulerBytes)
@@ -301,7 +311,7 @@ func (r *flightReader) readAircraft(pkt *packet.Packet) {
 	}
 }
 
-func (r *flightReader) readAircraftView(pkt *packet.Packet) {
+func (r *flightReader) readUnitView(pkt *packet.Packet) {
 	camera, err := packetcamera.ReadCameraAngles(pkt)
 	if err != nil || camera == nil || !camera.LookValid {
 		return
@@ -313,7 +323,7 @@ func (r *flightReader) readAircraftView(pkt *packet.Packet) {
 		return
 	}
 	entity := r.ecs.Mgr.Entities[uint32(index)]
-	track := r.aircraft[entity]
+	track := r.tracks[entity]
 	if track == nil || (track.Removed != 0 && pkt.CurrentTime >= track.Removed) {
 		return
 	}
@@ -393,7 +403,7 @@ func (r *flightReader) entityPlayer(entity *packetecs2.Entity) string {
 
 func (r *flightReader) readEvents(pkt *packet.Packet) {
 	remove := func(entity *packetecs2.Entity) {
-		if track := r.aircraft[entity]; track != nil && track.Removed == 0 {
+		if track := r.tracks[entity]; track != nil && track.Removed == 0 {
 			track.Removed = pkt.CurrentTime
 		}
 	}
@@ -420,7 +430,7 @@ func (r *flightReader) readDeath(event packetkill.KillEntry) {
 	if event.DestroyedWeapon != "" {
 		return
 	}
-	track := r.aircraft[event.ResolvedVictim]
+	track := r.tracks[event.ResolvedVictim]
 	if track == nil || track.Destroyed != 0 {
 		return
 	}

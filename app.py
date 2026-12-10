@@ -282,10 +282,17 @@ def flight_map_asset(level):
 
 
 @app.get("/api/flight-map/{level}")
-def flight_map_metadata(level: str):
+def flight_map_metadata(level: str, ground: bool = False):
+    maps = flight_map_catalog().get("maps", {})
+    tactical_level = f"{level}_tankmap"
+    tactical = ground and tactical_level in maps and (REPLAY_MAP_IMAGES / f"{tactical_level}.webp").is_file()
+    if tactical:
+        level = tactical_level
     asset = flight_map_asset(level)
-    metadata = {"bounds": flight_map_catalog()["maps"][level], "image": f"/flight-map/{level}",
+    metadata = {"bounds": maps[level], "image": f"/flight-map/{level}",
                 "detail": "high" if asset.suffix == ".webp" else "thumb"}
+    if tactical:
+        metadata["tactical"] = True
     if (REPLAY_MAP_IMAGES / f"{level}.wth").is_file():
         metadata["heightmap"] = f"/flight-map/{level}/heightmap"
     return metadata
@@ -1367,7 +1374,7 @@ def flight_tracks(session: str):
     if result.returncode == 3:
         raise HTTPException(409, "回放分段不完整，无法播放整场战斗。")
     if result.returncode == 4:
-        raise HTTPException(422, "飞行轨迹播放器目前支持空战。")
+        raise HTTPException(422, "轨迹播放器目前支持空战和陆战。")
     if result.returncode != 0:
         raise HTTPException(502, "回放轨迹解析失败。请检查本地回放分段是否完整。")
     try:
@@ -1377,7 +1384,7 @@ def flight_tracks(session: str):
     if not isinstance(playback, dict) or playback.get("sid") != sid:
         raise HTTPException(409, "回放文件与请求的 Session ID 不一致。")
     air_names = {}
-    for group, field in (("aircraft", "vehicle"), ("store_info", "aircraft")):
+    for group, field in (("aircraft", "vehicle"), ("ground", "vehicle"), ("store_info", "aircraft")):
         for item in playback.get(group, ()):
             code = item.get(field)
             if code:

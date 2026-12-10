@@ -54,7 +54,7 @@
   <header class="header"><div class="header-inner"><a id="back" class="back" href="/">← 返回对局详情</a><span class="brand">WTStat</span></div></header>
   <main>
     <div class="heading">
-      <div><h1>飞行回放</h1><p id="mapName" class="muted"></p></div>
+      <div><h1 id="replayTitle">飞行回放</h1><p id="mapName" class="muted"></p></div>
       <p id="coverage" class="status muted" aria-live="polite"></p>
     </div>
     <div id="loading" class="load-state">
@@ -129,7 +129,7 @@
         </div>
         <aside class="roster" aria-labelledby="rosterHeading">
           <div class="roster-title"><h2 id="rosterHeading">实时战绩</h2><span class="muted" title="仅统计可解析的玩家击毁事件">玩家交战</span></div>
-          <div class="score-labels"><i></i><span>玩家／载机</span><span>速度 km/h</span><span>击杀</span><span>阵亡</span></div>
+          <div class="score-labels"><i></i><span id="rosterVehicleLabel">玩家／载机</span><span>速度 km/h</span><span>击杀</span><span>阵亡</span></div>
           <div id="roster" class="roster-list"></div>
         </aside>
       </div>
@@ -152,6 +152,7 @@
     const storeColors = {radar: '#f6cb77', infrared: '#ef9b7e', optical: '#c9aaea', unknown: '#c1b9af'};
     const storeKinds = {radar: '雷达制导', infrared: 'IR · 红外导引头', optical: '光学制导'};
     const aircraftLimits = {gap: 1500, speed: 2500};
+    const groundLimits = {gap: 1800, speed: 70};
     const lockLimits = {...aircraftLimits, gap: 500};
     const storeLimits = {gap: 750, speed: 5000};
     const number = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 0});
@@ -188,6 +189,7 @@
     const cameraGroundClearance = 2;
     const orbit = {x: 0, y: 0, z: 0, yaw: -0.38, pitch: 0.66, zoom: 1, following: false, followView: false, fitWidth: 1, fitHeight: 1};
     let replay, selected, focusedPilot, bounds, duration = 0, time = 0;
+    let replayTracks = [];
     let frame = 0, previousFrame = null, playing = false, scrubPointer = null, resumeAfterDrag = false;
     let width = 0, height = 0, originX = 0, originZ = 0, zoom = 1;
     let drag = null, markers = [], basemap = null;
@@ -558,12 +560,13 @@
       if (track.removed_ms && time >= track.removed_ms) return null;
       const destroyed = Boolean(track.destroyed_ms && time >= track.destroyed_ms);
       const points = track.points, last = points.at(-1)[0];
-      let p = pointAt(points, time, aircraftLimits);
+      const limits = track.ground ? groundLimits : aircraftLimits;
+      let p = pointAt(points, time, limits);
       if (!p && destroyed && (time <= last || track.removed_ms)) {
         const index = countAt(points, time, point => point[0]) - 1;
-        if (index >= 0) p = pointAt(points, points[index][0], aircraftLimits);
+        if (index >= 0) p = pointAt(points, points[index][0], limits);
       }
-      return p && {...p, destroyed, vehicle: track.vehicle_name || track.vehicle};
+      return p && {...p, destroyed, ground: track.ground, vehicle: track.vehicle_name || track.vehicle};
     }
 
     function countAt(values, at, stamp = n => n) {
@@ -783,12 +786,16 @@
       markers = [];
       const teamCounts = {1: 0, 2: 0};
       const aircraft = [];
-      for (const track of replay.aircraft) {
+      for (const track of replayTracks) {
         const point = aircraftAt(track);
         const pilot = pilots.get(track.uid);
         if (!point || !pilot) continue;
-        if (!point.destroyed && active.get(track.uid)?.destroyed !== false) teamCounts[pilot.team]++;
-        if (!active.has(track.uid) || !point.destroyed) active.set(track.uid, {...point, radar: track.radar, view: track.view});
+        const previous = active.get(track.uid);
+        if (!point.destroyed && previous?.destroyed !== false) teamCounts[pilot.team]++;
+        if (!previous || (previous.destroyed && !point.destroyed) ||
+            (previous.destroyed === point.destroyed && previous.track.points[0][0] <= track.points[0][0])) {
+          active.set(track.uid, {...point, radar: track.radar, view: track.view, track});
+        }
         aircraft.push({track, point, pilot});
       }
       const is3D = viewMode === '3d';
@@ -847,17 +854,17 @@
 
     function drawAircraft(track, p, pilot, factor, modelScale = 0) {
       const color = colors[pilot.highlight] || colors[pilot.team];
-      const highlighted = track.uid === focusedPilot;
+      const highlighted = track.uid === focusedPilot && active.get(track.uid)?.track === track;
       const opacity = p.destroyed ? .35 : 1;
       if ($('trails').checked) {
         ctx.globalAlpha = (highlighted ? 0.9 : 0.52) * opacity;
         ctx.strokeStyle = color;
         ctx.lineWidth = highlighted ? 2 : 1.35;
-        tail(track.points, p, factor, highlighted ? 30000 : 12000, aircraftLimits);
+        tail(track.points, p, factor, highlighted ? 30000 : 12000, track.ground ? groundLimits : aircraftLimits);
         ctx.globalAlpha = 1;
       }
       const [x, y] = projectPoint(p, factor);
-      const modelPixels = (highlighted ? 12 : 8) * modelScale;
+      const modelPixels = track.ground ? 0 : (highlighted ? 12 : 8) * modelScale;
       const radius = modelPixels ? 1.34 * modelPixels : 11;
       if (x < -radius || x > width + radius || y < -radius || y > height + radius) return;
       markers.push({uid: track.uid, x, y, radius: Math.max(11, radius)});
@@ -881,7 +888,14 @@
         ctx.arc(x, y, modelPixels ? radius : 12, 0, Math.PI * 2);
         ctx.stroke();
       }
-      if (modelPixels) {
+      if (track.ground) {
+        ctx.fillStyle = color;
+        ctx.strokeStyle = '#101923';
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(x - 6, y - 4, 12, 8);
+        ctx.strokeRect(x - 6, y - 4, 12, 8);
+        ctx.strokeRect(x - 2, y - 2, 4, 4);
+      } else if (modelPixels) {
         drawAircraftModel(track, p, color, modelPixels / factor, factor);
       } else {
         let angle = Math.atan2(p.dx, p.dz);
@@ -917,7 +931,7 @@
       const point = active.get(selected);
       const object = visibleObjects.get(selected);
       let text = !pilot ? '点选飞机、弹体或地面标记查看详情' : point
-        ? [pilot.name, point.vehicle || '载机未知', point.destroyed ? '已击毁' : '',
+        ? [pilot.name, point.vehicle || (point.ground ? '载具未知' : '载机未知'), point.destroyed ? '已击毁' : '',
             `高度 ${number.format(point.y)} m`, !point.destroyed && point.speed != null ? `速度 ${number.format(point.speed * 3.6)} km/h` : ''].filter(Boolean).join(' · ')
         : `${pilot.name} · 此时无坐标`;
       const storeSelected = Boolean(object && selected.startsWith('store:'));
@@ -1135,10 +1149,10 @@
       $('follow').hidden = !is3D;
       $('followView').hidden = !is3D;
       $('viewHint').hidden = !is3D;
-      $('aircraftOptions').hidden = !is3D;
+      $('aircraftOptions').hidden = !is3D || !replay?.aircraft.length;
       if (is3D) updateAircraftStyle();
       else clearCameraKeys();
-      canvas.setAttribute('aria-label', is3D ? '空战三维视图，方向键旋转，W/S 前进后退，A/D 横移，Shift 上升，Ctrl 下降' : '空战坐标俯视图');
+      canvas.setAttribute('aria-label', is3D ? '战场三维视图，方向键旋转，W/S 前进后退，A/D 横移，Shift 上升，Ctrl 下降' : '战场俯视图');
       if (is3D) canvas.focus({preventScroll: true});
       draw();
     }
@@ -1178,10 +1192,14 @@
     }
 
     function initPlayback(data, terrain) {
-      const first = Math.min(...data.aircraft.map(track => track.points[0][0]));
-      if (!Number.isFinite(first)) throw Error('这场回放没有能关联到玩家的飞机坐标。');
+      const isGround = data.battle_group === 'tank';
+      const groundTracks = data.ground || [];
+      const viewTracks = isGround ? groundTracks : data.aircraft;
+      const first = Math.min(...viewTracks.map(track => track.points[0][0]));
+      if (!Number.isFinite(first)) throw Error(isGround ? '这场回放没有能关联到玩家的地面载具坐标。' : '这场回放没有能关联到玩家的飞机坐标。');
+      replayTracks = [...groundTracks, ...data.aircraft];
       let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity, minY = 0, maxY = 0;
-      for (const points of [...data.aircraft.map(track => track.points), ...data.stores]) {
+      for (const points of [...viewTracks.map(track => track.points), ...(isGround ? [] : data.stores)]) {
         for (const [, x, y, z] of points) {
           minX = Math.min(minX, x);
           minZ = Math.min(minZ, z);
@@ -1192,10 +1210,10 @@
         }
       }
       basemap = terrain;
-      if (basemap?.heightfield && !flightTerrain.matchesAirfields(basemap.heightfield, data.features)) {
+      if (basemap?.heightfield && !basemap.tactical && !flightTerrain.matchesAirfields(basemap.heightfield, data.features)) {
         basemap.heightfield = null;
       }
-      if (basemap) {
+      if (basemap && !isGround) {
         const [left, bottom, right, top] = basemap.bounds;
         minX = Math.min(minX, left);
         minZ = Math.min(minZ, bottom);
@@ -1207,6 +1225,7 @@
         }
       }
       for (const feature of data.features) {
+        if (isGround && feature.kind !== 'capture') continue;
         for (const [x, z] of feature.points) {
           minX = Math.min(minX, x);
           minZ = Math.min(minZ, z);
@@ -1220,7 +1239,7 @@
       };
       resetOrbit();
       const tracksByPlayer = new Map();
-      for (const track of data.aircraft) {
+      for (const track of replayTracks) {
         if (!tracksByPlayer.has(track.uid)) tracksByPlayer.set(track.uid, []);
         tracksByPlayer.get(track.uid).push(track);
       }
@@ -1270,7 +1289,12 @@
       timeline.max = String(duration);
       $('duration').textContent = clock(duration);
       $('mapName').textContent = data.map || data.sid;
-      const issues = data.flight_errors || data.store_errors ? ' · 部分数据包无法读取' : '';
+      if (isGround) {
+        document.title = '陆战回放 · WTStat';
+        $('replayTitle').textContent = '陆战回放';
+        $('rosterVehicleLabel').textContent = '玩家／载具';
+      }
+      const issues = data.flight_errors || data.ground_errors || data.store_errors ? ' · 部分数据包无法读取' : '';
       $('coverage').textContent = `${tracksByPlayer.size} / ${data.players.length} 名玩家有轨迹${issues}`;
       $('storeOption').hidden = data.stores.length === 0;
       $('storeLegend').hidden = data.stores.length === 0;
@@ -1287,10 +1311,10 @@
       resize();
     }
 
-    async function loadTerrain(level) {
+    async function loadTerrain(level, ground) {
       if (!level) return null;
       try {
-        const response = await fetch(`/api/flight-map/${encodeURIComponent(level)}`);
+        const response = await fetch(`/api/flight-map/${encodeURIComponent(level)}${ground ? '?ground=1' : ''}`);
         if (!response.ok) return null;
         const terrain = await response.json();
         const heightfield = terrain.heightmap ? fetch(terrain.heightmap).then(async result => {
@@ -1314,7 +1338,7 @@
         const response = await fetch(`/api/replay/${encodeURIComponent(session)}/flight-tracks`);
         const data = await response.json();
         if (!response.ok) throw Error(typeof data.detail === 'string' ? data.detail : `HTTP ${response.status}`);
-        initPlayback(data, await loadTerrain(data.level));
+        initPlayback(data, await loadTerrain(data.level, data.battle_group === 'tank'));
       } catch (error) {
         $('status').classList.add('error');
         $('status').textContent = error.message;

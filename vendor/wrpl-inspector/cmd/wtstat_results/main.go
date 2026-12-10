@@ -19,7 +19,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(3)
 		}
-		if errors.Is(err, errNotAirBattle) {
+		if errors.Is(err, errUnsupportedBattle) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(4)
 		}

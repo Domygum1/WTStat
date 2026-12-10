@@ -5,10 +5,10 @@ import struct
 import subprocess
 
 
-def map_texture(game, level, decompress):
+def map_texture(game, asset_name, decompress):
     archives = (
-        (game / "content.hq/hq_tex/res/hq_tex_locations_maps.dxp.bin", f"{level}_map$hq"),
-        (game / "content/base/res/locations_maps.dxp.bin", f"{level}_map"),
+        (game / "content.hq/hq_tex/res/hq_tex_locations_maps.dxp.bin", f"{asset_name}$hq"),
+        (game / "content/base/res/locations_maps.dxp.bin", asset_name),
     )
     for archive, name in archives:
         if not archive.is_file():
@@ -61,10 +61,10 @@ def map_texture(game, level, decompress):
     raise ValueError("the calibrated map texture is missing from the local installation")
 
 
-def export_map_texture(game, level, destination, decompress):
+def export_map_texture(game, asset_name, destination, decompress):
     from PIL import Image
 
-    with Image.open(map_texture(game, level, decompress)) as source:
+    with Image.open(map_texture(game, asset_name, decompress)) as source:
         image = source.convert("RGB")
     image.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
     image.save(destination, "WEBP", quality=88, method=4)
