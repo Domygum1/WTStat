@@ -64,13 +64,16 @@ const flightTerrain = {
       uniform vec3 focus;
       uniform vec3 rightAxis, upAxis, awayAxis;
       uniform vec2 viewScale;
+      uniform float perspectiveNear;
       uniform vec4 mapBounds;
       out vec2 uv;
       out vec3 surfaceNormal;
       void main() {
         vec3 p = position - focus;
-        gl_Position = vec4(dot(p, rightAxis) * viewScale.x, dot(p, upAxis) * viewScale.y,
-                           dot(p, awayAxis) * 0.0000005, 1.0);
+        vec2 xy = vec2(dot(p, rightAxis), dot(p, upAxis)) * viewScale;
+        float depth = dot(p, awayAxis);
+        gl_Position = perspectiveNear > 0.0 ? vec4(xy, depth - 2.0 * perspectiveNear, depth)
+                                           : vec4(xy, depth * 0.0000005, 1.0);
         uv = vec2((position.x - mapBounds.x) / (mapBounds.z - mapBounds.x),
                   (mapBounds.w - position.z) / (mapBounds.w - mapBounds.y));
         surfaceNormal = normal;
@@ -101,20 +104,24 @@ const flightTerrain = {
     gl.deleteShader(fragment);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
-    const uniforms = Object.fromEntries(['focus', 'rightAxis', 'upAxis', 'awayAxis', 'viewScale', 'mapBounds', 'mapImage']
+    const uniforms = Object.fromEntries(['focus', 'rightAxis', 'upAxis', 'awayAxis', 'viewScale', 'perspectiveNear', 'mapBounds', 'mapImage']
       .map(name => [name, gl.getUniformLocation(program, name)]));
-    const {width, height, x0, z0, cell, heights} = grid;
+    const [minX, minZ, maxX, maxZ] = map.bounds;
+    const {width, height, x0, z0, cell, heights} = grid ?? {
+      width: 2, height: 2, x0: minX, z0: minZ, heights: new Float32Array(4),
+    };
+    const stepX = cell ?? maxX - minX, stepZ = cell ?? maxZ - minZ;
     const vertices = new Float32Array(width * height * 6);
     const indices = new Uint32Array((width - 1) * (height - 1) * 6);
     let offset = 0;
     for (let z = 0; z < height; z++) {
       for (let x = 0; x < width; x++) {
         const i = z * width + x, j = i * 6;
-        vertices[j] = x0 + x * cell;
+        vertices[j] = x0 + x * stepX;
         vertices[j + 1] = heights[i];
-        vertices[j + 2] = z0 + z * cell;
+        vertices[j + 2] = z0 + z * stepZ;
         vertices[j + 3] = heights[i - (x > 0 ? 1 : 0)] - heights[i + (x < width - 1 ? 1 : 0)];
-        vertices[j + 4] = 2 * cell;
+        vertices[j + 4] = 2 * stepX;
         vertices[j + 5] = heights[i - (z > 0 ? width : 0)] - heights[i + (z < height - 1 ? width : 0)];
         if (z === height - 1 || x === width - 1) continue;
         indices[offset++] = i;
@@ -155,7 +162,9 @@ const flightTerrain = {
       draw(projection, orbit, overlay) {
         if (gl.isContextLost()) return false;
         const {clientWidth, clientHeight, width: pixelWidth, height: pixelHeight} = overlay;
-        const key = [orbit.x, orbit.y, orbit.z, orbit.yaw, orbit.pitch, projection.factor, clientWidth, clientHeight, pixelWidth, pixelHeight].join(',');
+        const origin = projection.origin ?? [orbit.x, orbit.y, orbit.z];
+        const key = [...origin, ...projection.right, ...projection.up, ...projection.away,
+          projection.near, projection.factor, clientWidth, clientHeight, pixelWidth, pixelHeight].join(',');
         if (key === previousCamera) return true;
         previousCamera = key;
         if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
@@ -164,11 +173,12 @@ const flightTerrain = {
         }
         gl.viewport(0, 0, pixelWidth, pixelHeight);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        gl.uniform3f(uniforms.focus, orbit.x, orbit.y, orbit.z);
+        gl.uniform3fv(uniforms.focus, origin);
         gl.uniform3fv(uniforms.rightAxis, projection.right);
         gl.uniform3fv(uniforms.upAxis, projection.up);
         gl.uniform3fv(uniforms.awayAxis, projection.away);
         gl.uniform2f(uniforms.viewScale, 2 * projection.factor / clientWidth, 2 * projection.factor / clientHeight);
+        gl.uniform1f(uniforms.perspectiveNear, projection.near ?? 0);
         gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
         return true;
       },

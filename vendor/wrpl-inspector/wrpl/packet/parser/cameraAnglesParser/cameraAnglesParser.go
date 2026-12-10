@@ -14,6 +14,9 @@ type CameraAnglesData struct {
 	CurrentTime              uint32
 	EID                      uint64
 	LookValid                bool
+	PositionValid            bool
+	GunValid                 bool
+	LookRotation             [4]float32 // X, Y, Z, W in world coordinates
 	Possible_looking_ang     [2]float32 // pitch, yaw
 	Possible_position_offset [3]float32
 	Possible_gun_cirlce_ang  [2]float32 // pitch, yaw
@@ -86,6 +89,7 @@ func ReadCameraAngles(pk *packet.Packet) (*CameraAnglesData, error) {
 	var case_3 [3]float32
 	var case_5_some_float float32
 	var case_6_some_bool bool
+	var hasOffset bool
 	r.IgnoreBytes(2)
 	err = idfieldserializer.DeserializeIdFieldSerializer32(r, func(fieldNum uint8, bits uint32) error {
 		switch fieldNum {
@@ -95,8 +99,15 @@ func ReadCameraAngles(pk *packet.Packet) (*CameraAnglesData, error) {
 			}
 			return binary.Read(r, binary.LittleEndian, &case_1)
 		case 2:
+			if bits != 96 {
+				return idfieldserializer.ErrSkipField
+			}
+			hasOffset = true
 			return binary.Read(r, binary.LittleEndian, &case_2)
 		case 3:
+			if bits != 96 {
+				return idfieldserializer.ErrSkipField
+			}
 			return binary.Read(r, binary.LittleEndian, &case_3)
 		case 4:
 			return binary.Read(r, binary.LittleEndian, &parsed.Some_val)
@@ -121,12 +132,14 @@ func ReadCameraAngles(pk *packet.Packet) (*CameraAnglesData, error) {
 		pitch, yaw := vectorAngles(float32(2*(w*y+z*x)/lengthSquared),
 			float32(2*(y*z-w*x)/lengthSquared), float32(2*(z*z+w*w)/lengthSquared-1))
 		parsed.Possible_looking_ang = [2]float32{pitch, yaw}
+		length := math.Sqrt(lengthSquared)
+		parsed.LookRotation = [4]float32{float32(x / length), float32(y / length), float32(z / length), float32(w / length)}
 		parsed.LookValid = true
 	}
 	if !case_6_some_bool {
-		parsed.Possible_position_offset[0] = case_2[0]
-		parsed.Possible_position_offset[1] = case_2[1]
-		parsed.Possible_position_offset[2] = case_2[2]
+		parsed.Possible_position_offset = case_2
+		// A unit-relative offset is small. Reject non-finite or world-space positions.
+		parsed.PositionValid = hasOffset && math.Hypot(math.Hypot(float64(case_2[0]), float64(case_2[1])), float64(case_2[2])) <= 250
 	}
 	parsed.Some_magnitutde = 0.001
 	if 0.001 < case_5_some_float {
@@ -137,11 +150,12 @@ func ReadCameraAngles(pk *packet.Packet) (*CameraAnglesData, error) {
 		}
 	}
 	sqrt_2 := math.Sqrt(float64(case_3[0]*case_3[0] + case_3[1]*case_3[1] + case_3[2]*case_3[2]))
-	normalized := 1 / sqrt_2
-	if normalized > 0.0 {
+	if sqrt_2 > 0 && !math.IsInf(sqrt_2, 0) {
+		normalized := 1 / sqrt_2
 		gun_pitch, gun_yaw := vectorAngles(case_3[0]*float32(normalized), case_3[1]*float32(normalized), case_3[2]*float32(normalized))
 		parsed.Possible_gun_cirlce_ang[0] = gun_pitch
 		parsed.Possible_gun_cirlce_ang[1] = gun_yaw
+		parsed.GunValid = true
 	}
 	return &parsed, nil
 }

@@ -45,6 +45,7 @@
     .view-hint{position:absolute;right:12px;bottom:12px;max-width:calc(100% - 82px);padding:4px 7px;border-radius:5px;background:#142333d9;font-size:11px;color:#c5d5e4;pointer-events:none}
     .plot canvas:focus-visible{outline:2px solid #eacc8b;outline-offset:-2px}
     .plot .terrain-layer{position:absolute;inset:0;pointer-events:none}
+    .plot.pilot-camera{background:linear-gradient(#1a3954,#507084)}
     #plot{position:relative}
     @media(max-width:850px){.playback-body{grid-template-columns:minmax(0,1fr) 272px}}
     @media(max-width:640px){.playback-body{display:grid;grid-template-columns:minmax(0,1fr)}.store-details{padding:10px}.store-legend{font-size:12px}}
@@ -81,7 +82,7 @@
                 <button id="view3d" type="button" aria-pressed="false">3D</button>
               </div>
               <button id="follow" class="follow" type="button" aria-pressed="false" title="跟随选定玩家的位置" hidden disabled>跟随</button>
-              <button id="followView" class="follow" type="button" aria-pressed="false" title="跟随选定玩家记录的视线方向" hidden disabled>跟随视角</button>
+              <button id="followView" class="follow" type="button" aria-pressed="false" hidden disabled>跟随视角</button>
               <div class="zoom">
                 <button id="zoomOut" type="button" aria-label="缩小">−</button>
                 <button id="zoomIn" type="button" aria-label="放大">+</button>
@@ -106,6 +107,10 @@
                 <span class="radar-key"><i class="dashed"></i>TWS 点迹</span>
               </span>
             </span>
+            <label id="groundAimOption" class="radar-options" hidden>准星射线
+              <select id="groundAimMode"><option value="all">所有玩家</option><option value="selected">选中玩家</option><option value="off" selected>关闭</option></select>
+            </label>
+            <label id="shellOption" title="按回放中的出膛坐标和初速绘制短发射段" hidden><input id="shells" type="checkbox" checked>炮弹发射示意</label>
             <label id="backgroundOption" hidden><input id="background" type="checkbox" checked>地形底图</label>
             <label id="airfieldOption" hidden><input id="airfields" type="checkbox" checked>机场</label>
             <label id="zoneOption" hidden><input id="zones" type="checkbox" checked>战区</label>
@@ -178,6 +183,13 @@
         [[26, 27, 28], .55], [[26, 29, 27], .65],
       ],
     };
+    const tankTracks = [
+      modelBox(-.96, 1.02, .04, .39, -.60, -.36, .48),
+      modelBox(-.96, 1.02, .04, .39, .36, .60, .48),
+    ];
+    const tankBody = modelBox(-.93, 1.08, .19, .47, -.43, .43);
+    const tankTurret = modelBox(-.48, .46, 0, .26, -.35, .35, 1.03);
+    const tankBarrel = modelBox(.16, 1.42, -.055, .055, -.055, .055, 1.13);
     const pilots = new Map();
     const active = new Map();
     const visibleObjects = new Map();
@@ -187,6 +199,9 @@
     const maxPitch = 89 * Math.PI / 180;
     const maxOrbitZoom = 4096;
     const cameraGroundClearance = 2;
+    const cameraNear = .35;
+    const cameraHalfFov = 26 * Math.PI / 180;
+    const viewMaxGap = 400;
     const orbit = {x: 0, y: 0, z: 0, yaw: -0.38, pitch: 0.66, zoom: 1, following: false, followView: false, fitWidth: 1, fitHeight: 1};
     let replay, selected, focusedPilot, bounds, duration = 0, time = 0;
     let replayTracks = [];
@@ -198,6 +213,7 @@
     let previousCameraFrame = null;
     let radarBlinkTimer = 0;
     let showAircraftModels = true;
+    let pilotZoom = 1;
 
     try {
       const savedSize = localStorage.getItem(modelSizeKey);
@@ -257,6 +273,9 @@
         orbit.x = followed.x;
         orbit.y = followed.y;
         orbit.z = followed.z;
+        if (usesPilotCamera() && !followed.ground) {
+          return preparePilotCamera(followed, viewAt(followed.view, time));
+        }
         if (orbit.followView && !followed.destroyed) {
           view = viewAt(followed.view, time);
           if (view) [orbit.yaw, orbit.pitch] = view;
@@ -268,8 +287,11 @@
       const sinYaw = Math.sin(orbit.yaw), cosYaw = Math.cos(orbit.yaw);
       const sinPitch = Math.sin(orbit.pitch), cosPitch = Math.cos(orbit.pitch);
       const factor = Math.min(Math.max(width - 64, 1) / orbit.fitWidth, Math.max(height - 74, 1) / orbit.fitHeight) * orbit.zoom;
+      return {factor, ...viewAxes(sinYaw, cosYaw, sinPitch, cosPitch)};
+    }
+
+    function viewAxes(sinYaw, cosYaw, sinPitch, cosPitch) {
       return {
-        factor,
         // Camera right, up and away axes in replay world coordinates.
         right: [cosYaw, 0, -sinYaw],
         up: [sinYaw * sinPitch, cosPitch, cosYaw * sinPitch],
@@ -277,9 +299,85 @@
       };
     }
 
+    function usesPilotCamera() {
+      return viewMode === '3d' && orbit.followView && replay?.battle_group !== 'tank';
+    }
+
+    function preparePilotCamera(followed, view) {
+      const sample = cameraAt(followed.track.camera, time);
+      let axes, offset;
+      if (sample) {
+        const {rotation} = sample;
+        axes = {
+          right: rotateBody([1, 0, 0], rotation),
+          up: rotateBody([0, 1, 0], rotation),
+          away: rotateBody([0, 0, 1], rotation),
+        };
+        offset = sample.offset;
+      } else {
+        const [x, y, z] = rotateBody([1, 0, 0], aircraftRotation(followed.track, followed));
+        const [yaw, pitch] = view ?? [Math.atan2(x, z), -Math.atan2(y, Math.hypot(x, z))];
+        axes = viewAxes(Math.sin(yaw), Math.cos(yaw), Math.sin(pitch), Math.cos(pitch));
+        offset = axes.away.map((value, axis) => -20 * value + (axis === 1 ? 3 : 0));
+      }
+      const x = followed.x + offset[0], z = followed.z + offset[2];
+      const surface = basemap?.heightfield?.heightAt(x, z) ?? 0;
+      const y = Math.max(followed.y + offset[1], surface + cameraGroundClearance);
+      updateViewHint(followed, view, sample);
+      return {...axes, origin: [x, y, z], near: cameraNear,
+        factor: height / (2 * Math.tan(cameraHalfFov)) * pilotZoom};
+    }
+
+    function cameraSpace([x, y, z]) {
+      const {origin, right, up, away} = orbitProjection;
+      const dx = x - origin[0], dy = y - origin[1], dz = z - origin[2];
+      return [right, up, away].map(axis => axis[0] * dx + axis[1] * dy + axis[2] * dz);
+    }
+
+    function perspectiveScreen([x, y, depth], factor) {
+      return [width / 2 + x * factor / depth, height / 2 - y * factor / depth];
+    }
+
+    function nearIntersection(a, b) {
+      const fraction = (cameraNear - a[2]) / (b[2] - a[2]);
+      return [a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction, cameraNear];
+    }
+
+    function projectLine(a, b, factor) {
+      if (viewMode !== '3d' || !orbitProjection.origin) return [project(...a, factor), project(...b, factor)];
+      let start = cameraSpace(a), end = cameraSpace(b);
+      if (start[2] < cameraNear && end[2] < cameraNear) return null;
+      if (start[2] < cameraNear) start = nearIntersection(start, end);
+      if (end[2] < cameraNear) end = nearIntersection(end, start);
+      return [perspectiveScreen(start, factor), perspectiveScreen(end, factor)];
+    }
+
+    function drawWorldLine(a, b, factor) {
+      const line = projectLine(a, b, factor);
+      if (!line) return;
+      ctx.moveTo(...line[0]);
+      ctx.lineTo(...line[1]);
+    }
+
+    function projectPolygon(vertices, factor) {
+      if (viewMode !== '3d' || !orbitProjection.origin) return vertices.map(vertex => project(...vertex, factor));
+      const points = vertices.map(cameraSpace), clipped = [];
+      let previous = points.at(-1);
+      for (const point of points) {
+        if ((point[2] < cameraNear) !== (previous[2] < cameraNear)) clipped.push(nearIntersection(previous, point));
+        if (point[2] >= cameraNear) clipped.push(point);
+        previous = point;
+      }
+      return clipped.map(point => perspectiveScreen(point, factor));
+    }
+
     function project(x, y, z, factor) {
       if (viewMode === '2d') return screen(x, z, factor);
       const {right, up} = orbitProjection;
+      if (orbitProjection.origin) {
+        const point = cameraSpace([x, y, z]);
+        return point[2] < cameraNear ? [NaN, NaN] : perspectiveScreen(point, factor);
+      }
       const dx = x - orbit.x, dy = y - orbit.y, dz = z - orbit.z;
       return [
         width / 2 + (right[0] * dx + right[2] * dz) * factor,
@@ -290,6 +388,8 @@
     function projectPoint(point, factor) {
       return project(point.x, point.y, point.z, factor);
     }
+
+    function worldPoint({x, y, z}) { return [x, y, z]; }
 
     function bodyRotation(heading, pitch, bank) {
       const sh = Math.sin(heading / 2), ch = Math.cos(heading / 2);
@@ -315,8 +415,12 @@
       const next = track.points[point.index + 1]?.[4];
       if (!point.fraction || next == null) return first;
       const second = decodeRotation(next);
+      return blendRotation(first, second, point.fraction);
+    }
+
+    function blendRotation(first, second, fraction) {
       const sign = first.reduce((sum, value, i) => sum + value * second[i], 0) < 0 ? -1 : 1;
-      const q = first.map((value, i) => value + point.fraction * (sign * second[i] - value));
+      const q = first.map((value, i) => value + fraction * (sign * second[i] - value));
       const length = Math.hypot(...q);
       return q.map(value => value / length);
     }
@@ -328,23 +432,87 @@
 
     function drawAircraftModel(track, point, color, size, factor) {
       const rotation = aircraftRotation(track, point);
-      const {away} = orbitProjection;
-      const vertices = aircraftModel.vertices.map(vertex => {
+      const meters = viewMode === '3d' && orbitProjection.origin;
+      let transform = vertex => rotateBody(vertex, rotation);
+      if (meters) {
+        const [length, wingspan] = track.dimensions_m ?? [15, 10];
+        // The generic mesh spans 2.42 units nose to tail and 1.88 wingtip to wingtip.
+        transform = ([x, y, z]) => rotateBody([x * length / 2.42, y * length / 2.42, z * wingspan / 1.88], rotation);
+      }
+      drawVehicleMeshes([[aircraftModel, transform]], point, color, size, factor);
+    }
+
+    function modelBox(x0, x1, y0, y1, z0, z1, brightness = 1) {
+      return {
+        vertices: [[x0,y0,z0], [x1,y0,z0], [x1,y0,z1], [x0,y0,z1],
+          [x0,y1,z0], [x1,y1,z0], [x1,y1,z1], [x0,y1,z1]],
+        faces: [
+          [[0,1,2,3],.58], [[4,5,6,7],1], [[0,1,5,4],.82], [[1,2,6,5],.91],
+          [[2,3,7,6],.74], [[3,0,4,7],.67],
+        ].map(([corners, shade]) => [corners, shade * brightness]),
+      };
+    }
+
+    function viewVector(yaw, pitch) {
+      const horizontal = Math.cos(pitch);
+      return [Math.sin(yaw) * horizontal, -Math.sin(pitch), Math.cos(yaw) * horizontal];
+    }
+
+    function tankTurretRotation(track, body) {
+      const angles = viewAt(track.gun, time);
+      if (!angles) return null;
+      const [a, b, c, w] = body;
+      const [x, y, z] = rotateBody(viewVector(...angles), [-a, -b, -c, w]);
+      return {yaw: Math.atan2(-z, x), pitch: Math.atan2(y, Math.hypot(x, z))};
+    }
+
+    function drawTankModel(track, point, color, size, factor) {
+      const body = aircraftRotation(track, point);
+      const turnBody = vertex => rotateBody(vertex, body);
+      const parts = [...tankTracks, tankBody].map(mesh => [mesh, turnBody]);
+      const turret = tankTurretRotation(track, body);
+      const pivot = (vertex, rotation, height) => {
         const [x, y, z] = rotateBody(vertex, rotation);
-        return {screen: project(point.x + x * size, point.y + y * size, point.z + z * size, factor),
-          depth: x * away[0] + y * away[1] + z * away[2]};
-      });
-      const faces = aircraftModel.faces.map(([indices, shade]) => ({
-        indices, shade, depth: indices.reduce((sum, index) => sum + vertices[index].depth, 0) / indices.length,
-      })).sort((a, b) => b.depth - a.depth);
+        return turnBody([x - .12, y + height, z]);
+      };
+      const yaw = turret?.yaw ?? 0;
+      const turretRotation = bodyRotation(yaw, 0, 0);
+      parts.push([tankTurret, vertex => pivot(vertex, turretRotation, .47)]);
+      if (turret) {
+        const barrelRotation = bodyRotation(yaw, turret.pitch, 0);
+        parts.push([tankBarrel, vertex => pivot(vertex, barrelRotation, .60)]);
+      }
+      drawVehicleMeshes(parts, point, color, size, factor);
+    }
+
+    function drawVehicleMeshes(parts, point, color, size, factor) {
+      const away = viewMode === '3d' ? orbitProjection.away : [0, -1, 0];
+      const perspective = viewMode === '3d' && orbitProjection.origin;
+      const faces = [];
+      for (const [mesh, transform] of parts) {
+        const vertices = mesh.vertices.map(vertex => {
+          const [x, y, z] = transform(vertex);
+          const world = [point.x + x * size, point.y + y * size, point.z + z * size];
+          return {position: perspective ? world : project(...world, factor),
+            depth: x * away[0] + y * away[1] + z * away[2]};
+        });
+        for (const [indices, shade] of mesh.faces) {
+          const corners = indices.map(index => vertices[index]);
+          faces.push({corners, shade, depth: corners.reduce((sum, vertex) => sum + vertex.depth, 0) / corners.length});
+        }
+      }
+      faces.sort((a, b) => b.depth - a.depth);
       const channels = [1, 3, 5].map(offset => Number.parseInt(color.slice(offset, offset + 2), 16));
       ctx.strokeStyle = '#101923';
       ctx.lineWidth = .65;
-      for (const {indices, shade} of faces) {
-        ctx.fillStyle = `rgb(${channels.map(value => Math.round(value * shade)).join(',')})`;
+      for (const {corners, shade} of faces) {
+        const positions = corners.map(vertex => vertex.position);
+        const polygon = perspective ? projectPolygon(positions, factor) : positions;
+        if (polygon.length < 3) continue;
+        ctx.fillStyle = `rgb(${channels.map(value => Math.min(255, Math.round(value * shade))).join(',')})`;
         ctx.beginPath();
-        ctx.moveTo(...vertices[indices[0]].screen);
-        for (const index of indices.slice(1)) ctx.lineTo(...vertices[index].screen);
+        ctx.moveTo(...polygon[0]);
+        for (const vertex of polygon.slice(1)) ctx.lineTo(...vertex);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
@@ -393,8 +561,7 @@
       ];
       const spacing = gridSpacing(Math.max(75 / factor, (maxX - minX) / 48, (maxZ - minZ) / 48));
       function groundLine(x1, z1, x2, z2) {
-        ctx.moveTo(...project(x1, 0, z1, factor));
-        ctx.lineTo(...project(x2, 0, z2, factor));
+        drawWorldLine([x1, 0, z1], [x2, 0, z2], factor);
       }
       ctx.lineWidth = 1;
       ctx.strokeStyle = '#bed6e63b';
@@ -404,11 +571,10 @@
       ctx.stroke();
       ctx.strokeStyle = '#7a92a8';
       ctx.beginPath();
-      ctx.moveTo(...project(minX, 0, minZ, factor));
-      for (const [x, z] of [[maxX, minZ], [maxX, maxZ], [minX, maxZ]]) {
-        ctx.lineTo(...project(x, 0, z, factor));
-      }
-      ctx.closePath();
+      groundLine(minX, minZ, maxX, minZ);
+      groundLine(maxX, minZ, maxX, maxZ);
+      groundLine(maxX, maxZ, minX, maxZ);
+      groundLine(minX, maxZ, minX, minZ);
       ctx.stroke();
     }
 
@@ -445,7 +611,9 @@
 
     function drawTerrain(factor) {
       raisedTerrain = false;
-      if (viewMode === '3d' && basemap?.heightfield && $('background').checked) {
+      let renderedMap = false;
+      const perspective = viewMode === '3d' && orbitProjection.origin;
+      if (viewMode === '3d' && basemap && (basemap.heightfield || perspective) && $('background').checked) {
         if (terrainRenderer === undefined) {
           try {
             terrainRenderer = flightTerrain.renderer(terrainLayer, basemap.heightfield, basemap);
@@ -454,10 +622,11 @@
             terrainRenderer = null;
           }
         }
-        raisedTerrain = Boolean(terrainRenderer?.draw(orbitProjection, orbit, canvas));
+        renderedMap = Boolean(terrainRenderer?.draw(orbitProjection, orbit, canvas));
+        raisedTerrain = renderedMap && Boolean(basemap.heightfield);
       }
-      terrainLayer.hidden = !raisedTerrain;
-      if (!raisedTerrain) drawMap(factor);
+      terrainLayer.hidden = !renderedMap;
+      if (!renderedMap && !perspective) drawMap(factor);
     }
 
     function groundHeight(x, z) {
@@ -481,23 +650,23 @@
       const name = featureNames[feature.kind];
       const color = colors[feature.team] || '#dfd0ff';
       const runwayHeights = airport && raisedTerrain ? feature.endpoint_heights : null;
-      const corner = feature.points.map(([x, z], i) => project(x, runwayHeights?.[i] ?? groundHeight(x, z), z, factor));
-      const [wx, wz] = feature.points.reduce(([x, z], point) => [x + point[0] / corner.length, z + point[1] / corner.length], [0, 0]);
+      const corners = feature.points.map(([x, z], i) => [x, runwayHeights?.[i] ?? groundHeight(x, z), z]);
+      const [wx, wz] = feature.points.reduce(([x, z], point) => [x + point[0] / corners.length, z + point[1] / corners.length], [0, 0]);
       const elevation = airport && feature.endpoint_heights?.length
         ? (feature.endpoint_heights[0] + feature.endpoint_heights[1]) / 2 : feature.center_height;
       const worldY = runwayHeights?.length ? elevation : groundHeight(wx, wz);
       const [x, y] = project(wx, worldY, wz, factor);
+      const visibleCenter = Number.isFinite(x);
       const team = feature.team === 1 ? '蓝队' : feature.team === 2 ? '红队' : '';
       visibleObjects.set(uid, {x: wx, y: worldY, z: wz, name: team + name, elevation});
-      markers.push({uid, x, y});
+      if (visibleCenter) markers.push({uid, x, y});
       ctx.save();
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       if (airport) {
-        ctx.moveTo(...corner[0]);
-        ctx.lineTo(...corner[1]);
+        drawWorldLine(corners[0], corners[1], factor);
         ctx.strokeStyle = '#07121b';
         ctx.lineCap = 'round';
         ctx.lineWidth = 7;
@@ -505,22 +674,21 @@
         ctx.strokeStyle = color;
         ctx.lineWidth = 3.5;
         ctx.stroke();
-      } else if (corner.length > 1) {
-        ctx.moveTo(...corner[0]);
-        for (const c of corner.slice(1)) ctx.lineTo(...c);
-        ctx.closePath();
-      } else if (feature.radius) {
-        if (viewMode === '2d') {
+      } else {
+        if (corners.length === 1 && feature.radius && viewMode === '2d') {
           ctx.arc(x, y, feature.radius * factor, 0, Math.PI * 2);
-        } else {
-          const startX = wx + feature.radius;
-          ctx.moveTo(...project(startX, groundHeight(startX, wz), wz, factor));
-          for (let i = 1; i < 36; i++) {
+        } else if (corners.length > 1 || feature.radius) {
+          const shape = corners.length > 1 ? corners : Array.from({length: 36}, (_, i) => {
             const angle = i * Math.PI / 18;
             const worldX = wx + Math.cos(angle) * feature.radius, worldZ = wz + Math.sin(angle) * feature.radius;
-            ctx.lineTo(...project(worldX, groundHeight(worldX, worldZ), worldZ, factor));
+            return [worldX, groundHeight(worldX, worldZ), worldZ];
+          });
+          const polygon = projectPolygon(shape, factor);
+          if (polygon.length) {
+            ctx.moveTo(...polygon[0]);
+            for (const c of polygon.slice(1)) ctx.lineTo(...c);
+            ctx.closePath();
           }
-          ctx.closePath();
         }
       }
       if (!airport) {
@@ -529,28 +697,36 @@
         ctx.globalAlpha = 0.75;
         ctx.stroke();
         ctx.globalAlpha = 1;
-        ctx.beginPath();
-        ctx.moveTo(x, y - 5);
-        ctx.lineTo(x + 5, y);
-        ctx.lineTo(x, y + 5);
-        ctx.lineTo(x - 5, y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = '#101923';
-        ctx.stroke();
+        if (visibleCenter) {
+          ctx.beginPath();
+          ctx.moveTo(x, y - 5);
+          ctx.lineTo(x + 5, y);
+          ctx.lineTo(x, y + 5);
+          ctx.lineTo(x - 5, y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#101923';
+          ctx.stroke();
+        }
       }
-      if (airport || uid === selected || (viewMode === '3d' ? orbit.zoom : zoom) >= 2) label(name, x + 8, y - 6, color);
+      if (visibleCenter && (airport || uid === selected || (viewMode === '3d' ? orbit.zoom : zoom) >= 2)) label(name, x + 8, y - 6, color);
       ctx.restore();
     }
 
     function tail(points, p, factor, span, limits) {
       ctx.beginPath();
-      ctx.moveTo(...projectPoint(p, factor));
+      const perspective = viewMode === '3d' && orbitProjection.origin;
+      let head = worldPoint(p);
+      if (!perspective) ctx.moveTo(...projectPoint(p, factor));
       let previous = points[p.index];
       for (let i = p.index; i >= 0; i--) {
         const [stamp, x, y, z] = points[i];
         if (stamp < time - span || !continuous(points[i], previous, limits)) break;
-        ctx.lineTo(...project(x, y, z, factor));
+        if (perspective) {
+          const next = [x, y, z];
+          drawWorldLine(head, next, factor);
+          head = next;
+        } else ctx.lineTo(...project(x, y, z, factor));
         previous = points[i];
       }
       ctx.stroke();
@@ -583,15 +759,76 @@
       if (!points?.length) return null;
       const index = countAt(points, ms, point => point[0]) - 1;
       const current = points[index];
-      const maxGap = 400;
-      if (!current || ms - current[0] > maxGap) return null;
+      if (!current || ms - current[0] > viewMaxGap) return null;
       const [stamp, yaw, pitch] = current;
       const next = points[index + 1];
       const radians = Math.PI / 18000;
-      if (!next || next[0] - stamp > maxGap) return [yaw * radians, pitch * radians];
+      const distance = current[3];
+      if (!next || next[0] - stamp > viewMaxGap) return distance == null
+        ? [yaw * radians, pitch * radians] : [yaw * radians, pitch * radians, distance / 10];
       const fraction = (ms - stamp) / (next[0] - stamp);
       const yawDelta = (next[1] - yaw + 54000) % 36000 - 18000;
-      return [(yaw + yawDelta * fraction) * radians, (pitch + (next[2] - pitch) * fraction) * radians];
+      const angles = [(yaw + yawDelta * fraction) * radians, (pitch + (next[2] - pitch) * fraction) * radians];
+      if (distance != null) angles.push((distance + (next[3] - distance) * fraction) / 10);
+      return angles;
+    }
+
+    function cameraAt(points, ms) {
+      if (!points?.length) return null;
+      const index = countAt(points, ms, point => point[0]) - 1;
+      const first = points[index], next = points[index + 1];
+      if (!first || ms - first[0] > viewMaxGap) return null;
+      const offset = first.slice(5).map(value => value / 100);
+      const rotation = first.slice(1, 5);
+      if (!next || next[0] - first[0] > viewMaxGap) return {offset, rotation: blendRotation(rotation, rotation, 0)};
+      const delta = offset.map((value, i) => next[i + 5] / 100 - value);
+      // A camera mode change can jump between cockpit and chase in one sample.
+      const fraction = Math.hypot(...delta) > 12 ? 0 : (ms - first[0]) / (next[0] - first[0]);
+      return {offset: offset.map((value, i) => value + delta[i] * fraction),
+        rotation: blendRotation(rotation, next.slice(1, 5), fraction)};
+    }
+
+    function drawGroundAim(factor) {
+      const mode = $('groundAimMode').value;
+      if (mode === 'off') return;
+      ctx.save();
+      ctx.strokeStyle = '#9ed9ec';
+      ctx.globalAlpha = mode === 'selected' ? .9 : .48;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (const [uid, point] of active) {
+        if (point.destroyed || !point.ground || (mode === 'selected' && uid !== focusedPilot)) continue;
+        const aim = viewAt(point.track.aim, time);
+        if (!aim) continue;
+        const [dx, dy, dz] = viewVector(aim[0], aim[1]);
+        const length = Math.min(1200, aim[2]);
+        const originY = point.y + 2;
+        ctx.moveTo(...project(point.x, originY, point.z, factor));
+        ctx.lineTo(...project(point.x + dx * length, originY + dy * length, point.z + dz * length, factor));
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawGroundShells(factor) {
+      const shells = replay.shells;
+      if (!shells?.length || !$('shells').checked) return;
+      const first = countAt(shells, time - 460, shot => shot[0]);
+      const end = countAt(shells, time, shot => shot[0]);
+      ctx.save();
+      ctx.strokeStyle = '#ffd5a1';
+      ctx.lineWidth = 1.6;
+      for (let i = first; i < end; i++) {
+        const [stamp, x, y, z, vx, vy, vz] = shells[i];
+        const elapsed = Math.min(.14, (time - stamp) / 1000);
+        const tail = Math.max(0, elapsed - .065);
+        ctx.globalAlpha = Math.min(1, (460 - (time - stamp)) / 250);
+        ctx.beginPath();
+        ctx.moveTo(...project(x + vx * tail, y + vy * tail, z + vz * tail, factor));
+        ctx.lineTo(...project(x + vx * elapsed, y + vy * elapsed, z + vz * elapsed, factor));
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     function lockTarget(trackers, at, estimate, launcher) {
@@ -686,8 +923,7 @@
         ctx.lineWidth = width;
         ctx.beginPath();
         for (const [source, target] of links) {
-          ctx.moveTo(...projectPoint(source, factor));
-          ctx.lineTo(...projectPoint(target, factor));
+          drawWorldLine(worldPoint(source), worldPoint(target), factor);
         }
         ctx.stroke();
       }
@@ -696,11 +932,12 @@
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (const [source, target] of locks) {
-        const [x, y] = projectPoint(source, factor);
-        const [tx, ty] = projectPoint(target, factor);
+        const line = projectLine(worldPoint(source), worldPoint(target), factor);
+        if (!line) continue;
+        const [[x, y], [tx, ty]] = line;
         const distance = Math.hypot(tx - x, ty - y);
         ctx.moveTo(x, y);
-        if (distance < 24) {
+        if (distance < 24 || !Number.isFinite(projectPoint(target, factor)[0])) {
           ctx.lineTo(tx, ty);
           continue;
         }
@@ -748,8 +985,7 @@
         ctx.globalAlpha = uid === selected ? .85 : .45;
         ctx.strokeStyle = storeColors[point.kind] || storeColors.unknown;
         ctx.beginPath();
-        ctx.moveTo(...projectPoint(point, factor));
-        ctx.lineTo(...projectPoint(target, factor));
+        drawWorldLine(worldPoint(point), worldPoint(target), factor);
         ctx.stroke();
       }
       ctx.restore();
@@ -757,7 +993,7 @@
 
     function drawStore({uid, points, point}, factor) {
       const [x, y] = projectPoint(point, factor);
-      if (x < -25 || x > width + 25 || y < -25 || y > height + 25) return;
+      if (!Number.isFinite(x) || x < -25 || x > width + 25 || y < -25 || y > height + 25) return;
       markers.push({uid, x, y});
       const chosen = uid === selected;
       const color = storeColors[point.kind] || storeColors.unknown;
@@ -800,6 +1036,8 @@
       }
       const is3D = viewMode === '3d';
       if (is3D) orbitProjection = prepareOrbit();
+      const perspective = is3D && Boolean(orbitProjection.origin);
+      canvas.parentElement.classList.toggle('pilot-camera', perspective);
       const factor = is3D ? orbitProjection.factor : scale();
       drawTerrain(factor);
       if (is3D) {
@@ -809,6 +1047,8 @@
       replay.features.forEach((feature, index) => drawFeature(feature, index, factor));
       const stores = collectStores();
       drawRadarLinks(factor, $('airRadarMode').value);
+      drawGroundAim(factor);
+      drawGroundShells(factor);
       drawStoreLinks(stores, factor);
       if (is3D) {
         const modelScale = showAircraftModels
@@ -863,8 +1103,12 @@
         tail(track.points, p, factor, highlighted ? 30000 : 12000, track.ground ? groundLimits : aircraftLimits);
         ctx.globalAlpha = 1;
       }
+      if (viewMode === '3d' && orbitProjection.origin && !track.ground) {
+        drawPerspectiveAircraft(track, p, pilot, factor, color, highlighted, opacity);
+        return;
+      }
       const [x, y] = projectPoint(p, factor);
-      const modelPixels = track.ground ? 0 : (highlighted ? 12 : 8) * modelScale;
+      const modelPixels = track.ground ? (highlighted ? 13 : 10) : (highlighted ? 12 : 8) * modelScale;
       const radius = modelPixels ? 1.34 * modelPixels : 11;
       if (x < -radius || x > width + radius || y < -radius || y > height + radius) return;
       markers.push({uid: track.uid, x, y, radius: Math.max(11, radius)});
@@ -889,12 +1133,7 @@
         ctx.stroke();
       }
       if (track.ground) {
-        ctx.fillStyle = color;
-        ctx.strokeStyle = '#101923';
-        ctx.lineWidth = 1.2;
-        ctx.fillRect(x - 6, y - 4, 12, 8);
-        ctx.strokeRect(x - 6, y - 4, 12, 8);
-        ctx.strokeRect(x - 2, y - 2, 4, 4);
+        drawTankModel(track, p, color, modelPixels / factor, factor);
       } else if (modelPixels) {
         drawAircraftModel(track, p, color, modelPixels / factor, factor);
       } else {
@@ -922,6 +1161,32 @@
       }
       if (highlighted || pilot.highlight || $('labels').checked) {
         label(pilot.name, x + (modelPixels ? radius + 3 : 9), y - 8, color);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawPerspectiveAircraft(track, point, pilot, factor, color, highlighted, opacity) {
+      const world = worldPoint(point);
+      const [length, wingspan] = track.dimensions_m ?? [15, 10];
+      if (highlighted) {
+        const [a, b, c, w] = aircraftRotation(track, point);
+        const relative = orbitProjection.origin.map((value, i) => value - world[i]);
+        const [fore, up, side] = rotateBody(relative, [-a, -b, -c, w]);
+        // A cockpit or nose camera can sit inside the external mesh.
+        if (fore > -.41 * length && fore < .55 * length && Math.abs(up) < .13 * length &&
+            Math.abs(side) < .1 * wingspan) return;
+      }
+      const [dx, dy, depth] = cameraSpace(world);
+      const radius = Math.hypot(length, wingspan) / 2;
+      if (depth + radius < cameraNear || Math.abs(dx) - radius > (depth + radius) * width / (2 * factor) ||
+          Math.abs(dy) - radius > (depth + radius) * height / (2 * factor)) return;
+      ctx.globalAlpha = opacity;
+      drawAircraftModel(track, point, color, 1, factor);
+      if (depth >= cameraNear) {
+        const [x, y] = perspectiveScreen([dx, dy, depth], factor);
+        const hitRadius = Math.max(11, Math.min(90, wingspan * factor / (2 * depth)));
+        markers.push({uid: track.uid, x, y, radius: hitRadius});
+        if ($('labels').checked || (!highlighted && pilot.highlight)) label(pilot.name, x + hitRadius + 3, y - 8, color);
       }
       ctx.globalAlpha = 1;
     }
@@ -1071,7 +1336,8 @@
 
     function zoomView(multiplier, x = width / 2, y = height / 2) {
       if (viewMode === '3d') {
-        scaleOrbit(multiplier);
+        if (usesPilotCamera()) pilotZoom = Math.max(.55, Math.min(8, pilotZoom * multiplier));
+        else scaleOrbit(multiplier);
         draw();
         return;
       }
@@ -1132,8 +1398,9 @@
       cancelIdleFrame();
     }
 
-    function updateViewHint(followed = active.get(focusedPilot), view = null) {
+    function updateViewHint(followed = active.get(focusedPilot), view = null, sample = null) {
       const hint = orbit.following && !followed ? '等待所选玩家的坐标'
+        : usesPilotCamera() ? (sample ? '玩家视角 · 滚轮缩放 · 拖动退出' : '镜头位置缺少记录 · 使用模拟跟拍')
         : orbit.followView ? (view ? '跟随玩家视角 · 拖动可手动旋转' : '此时没有玩家视角记录')
         : document.activeElement === canvas ? 'W/S 前后 · A/D 横移 · Shift 上升 · Ctrl 下降'
         : '点画面后用 W/S 前后 · A/D 横移 · Shift/Ctrl 升降';
@@ -1149,15 +1416,18 @@
       $('follow').hidden = !is3D;
       $('followView').hidden = !is3D;
       $('viewHint').hidden = !is3D;
-      $('aircraftOptions').hidden = !is3D || !replay?.aircraft.length;
       if (is3D) updateAircraftStyle();
-      else clearCameraKeys();
+      else {
+        $('aircraftOptions').hidden = true;
+        clearCameraKeys();
+      }
       canvas.setAttribute('aria-label', is3D ? '战场三维视图，方向键旋转，W/S 前进后退，A/D 横移，Shift 上升，Ctrl 下降' : '战场俯视图');
       if (is3D) canvas.focus({preventScroll: true});
       draw();
     }
 
     function updateAircraftStyle() {
+      $('aircraftOptions').hidden = viewMode !== '3d' || !replay?.aircraft.length || usesPilotCamera();
       aircraftStyle.textContent = showAircraftModels ? '飞机模型' : '箭头';
       aircraftStyle.setAttribute('aria-label', showAircraftModels ? '当前为飞机模型，切换为箭头' : '当前为箭头，切换为飞机模型');
       $('modelSizeOption').hidden = !showAircraftModels;
@@ -1179,14 +1449,16 @@
       $('follow').setAttribute('aria-pressed', String(orbit.following && !orbit.followView));
       $('followView').disabled = !hasView;
       $('followView').setAttribute('aria-pressed', String(orbit.followView));
-      $('followView').title = hasView ? '跟随选定玩家记录的视线方向' : '请选择有视角记录的玩家';
+      $('followView').title = hasView ? '跟随选定玩家的回放视角' : '请选择有视角记录的玩家';
+      updateAircraftStyle();
     }
 
     function toggleFollow(followView) {
       if (!focusedPilot) return;
       orbit.following = !orbit.following || orbit.followView !== followView;
       orbit.followView = orbit.following && followView;
-      if (orbit.following) orbit.zoom = Math.max(orbit.zoom, 3);
+      if (usesPilotCamera()) pilotZoom = 1;
+      else if (orbit.following) orbit.zoom = Math.max(orbit.zoom, 3);
       updateFollowControl();
       draw();
     }
@@ -1300,6 +1572,8 @@
       $('storeLegend').hidden = data.stores.length === 0;
       $('lockOption').hidden = !data.store_info.some(store => store.kind === 'radar');
       $('airRadarOption').hidden = !data.aircraft.some(track => track.radar?.length);
+      $('groundAimOption').hidden = !groundTracks.some(track => track.aim?.length);
+      $('shellOption').hidden = !data.shells?.length;
       $('stores').checked = data.stores.length > 0;
       $('backgroundOption').hidden = !basemap;
       $('airfieldOption').hidden = !data.features.some(f => f.kind.endsWith('airfield'));
@@ -1363,11 +1637,12 @@
       previousFrame = null;
       seek(time + (event.key === 'ArrowLeft' ? -1000 : 1000));
     });
-    for (const id of ['labels', 'trails', 'stores', 'lockLines', 'background', 'airfields', 'zones']) $(id).onchange = draw;
+    for (const id of ['labels', 'trails', 'stores', 'lockLines', 'background', 'airfields', 'zones', 'shells']) $(id).onchange = draw;
     $('airRadarMode').onchange = () => {
       $('airRadarLegend').hidden = $('airRadarMode').value === 'off';
       draw();
     };
+    $('groundAimMode').onchange = draw;
     $('zoomIn').onclick = () => zoomView(1.4);
     $('zoomOut').onclick = () => zoomView(1 / 1.4);
     $('fit').onclick = fit;

@@ -9,6 +9,7 @@ work/
 data/*
 !data/wiki_vehicles.csv
 !data/missile_names.csv
+!data/aircraft_dimensions.json
 config.local.json
 .env
 .env.*

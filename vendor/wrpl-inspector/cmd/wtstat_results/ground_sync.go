@@ -34,7 +34,7 @@ func (r *flightReader) readGround(pkt *packet.Packet) {
 	if !bytes.HasPrefix(pkt.PacketPayload, groundSyncHeader) {
 		return
 	}
-	if err := r.ground.read(pkt.PacketPayload[len(groundSyncHeader):], func(uid uint16, x, y, z float64) {
+	if err := r.ground.read(pkt.PacketPayload[len(groundSyncHeader):], func(uid uint16, x, y, z float64, attitude uint32, aim [4]float32) {
 		entity, _ := r.ecs.Mgr.GetEntityByUid(int32(uid))
 		owner := r.entityPlayer(entity)
 		if owner == "" || !validFlightPosition(x, y, z) {
@@ -57,7 +57,15 @@ func (r *flightReader) readGround(pkt *packet.Packet) {
 		if n := len(track.Points); n != 0 && float64(pkt.CurrentTime) < track.Points[n-1][0]+groundInterval {
 			return
 		}
-		track.Points = appendFlightPoint(track.Points, pkt.CurrentTime, groundMeters(x), groundMeters(y), groundMeters(z), 0)
+		track.Points = appendFlightPoint(track.Points, pkt.CurrentTime, groundMeters(x), groundMeters(y), groundMeters(z), attitude)
+		yaw, pitch, distance := float64(aim[0]), float64(aim[1]), float64(aim[2])
+		if math.Abs(yaw) <= 180.1 && math.Abs(pitch) <= 90 && distance > 0 && distance <= 1e6 {
+			// Convert the sight's negated yaw from the +X axis and its pitch to
+			// the same world angle convention as the recorded camera.
+			worldYaw := math.Remainder(90-yaw, 360)
+			track.Aim = append(track.Aim, groundAimPoint{int64(pkt.CurrentTime), int64(math.Round(worldYaw * 100)),
+				int64(math.Round(-pitch * 100)), int64(math.Round(distance * 10))})
+		}
 	}); err != nil {
 		r.output.GroundErrors++
 	}
@@ -69,7 +77,7 @@ func groundMeters(value float64) float64 {
 
 // The ground movement block and delta layout are documented in the War Thunder
 // replay notes and WrplReplayParser's GMSync format description.
-func (g *groundSyncReader) read(payload []byte, emit func(uint16, float64, float64, float64)) error {
+func (g *groundSyncReader) read(payload []byte, emit func(uint16, float64, float64, float64, uint32, [4]float32)) error {
 	bits, consumed := binary.Uvarint(payload)
 	if consumed <= 0 || bits < 80 || bits > uint64((len(payload)-consumed)*8) {
 		return fmt.Errorf("invalid ground sync header")
@@ -108,11 +116,12 @@ func (g *groundSyncReader) read(payload []byte, emit func(uint16, float64, float
 		if err != nil {
 			return err
 		}
-		if err := skipGroundSyncTail(r, weapons); err != nil {
+		aim, err := readGroundSyncTail(r, weapons)
+		if err != nil {
 			return err
 		}
-		if x, y, z, ok := groundPosition(state, floatRotation); ok {
-			emit(uid, x, y, z)
+		if x, y, z, attitude, ok := groundPosition(state, floatRotation); ok {
+			emit(uid, x, y, z, attitude, aim)
 		}
 	}
 	return nil
@@ -123,9 +132,15 @@ func groundBit(r *danet.BitReader) bool {
 	return value
 }
 
-func skipGroundSyncTail(r *danet.BitReader, weapons byte) error {
+func readGroundSyncTail(r *danet.BitReader, weapons byte) (aim [4]float32, err error) {
 	if groundBit(r) {
-		r.IgnoreBytes(16)
+		raw, err := r.ReadBytes(16)
+		if err != nil {
+			return aim, err
+		}
+		for i := range aim {
+			aim[i] = math.Float32frombits(binary.LittleEndian.Uint32(raw[i*4:]))
+		}
 	}
 	if groundBit(r) {
 		for range weapons {
@@ -133,7 +148,7 @@ func skipGroundSyncTail(r *danet.BitReader, weapons byte) error {
 				r.IgnoreBytes(9)
 				count, err := r.ReadByte()
 				if err != nil {
-					return err
+					return aim, err
 				}
 				r.IgnoreBytes(2 * int(count))
 			}
@@ -142,15 +157,15 @@ func skipGroundSyncTail(r *danet.BitReader, weapons byte) error {
 	if groundBit(r) && groundBit(r) {
 		bits, err := r.ReadU32LE()
 		if err != nil || r.BitOffset > len(r.Data)*8 || uint64(bits) > uint64(len(r.Data)*8-r.BitOffset) {
-			return fmt.Errorf("invalid ground seeker block")
+			return aim, fmt.Errorf("invalid ground seeker block")
 		}
 		r.IgnoreBits(int(bits))
 	}
 	r.AlignToByteBoundary()
 	if r.BitOffset > len(r.Data)*8 {
-		return io.ErrUnexpectedEOF
+		return aim, io.ErrUnexpectedEOF
 	}
-	return nil
+	return aim, nil
 }
 
 func (g *groundSyncReader) delta(r *danet.BitReader, uid uint16) ([]byte, error) {
@@ -255,39 +270,79 @@ func expandGroundDelta(data []byte) []byte {
 	return output
 }
 
-func groundPosition(data []byte, floatRotation bool) (x, y, z float64, ok bool) {
+func groundPosition(data []byte, floatRotation bool) (x, y, z float64, attitude uint32, ok bool) {
 	if len(data) < 2 {
-		return 0, 0, 0, false
+		return
 	}
 	r := danet.NewBitReader(data[1:])
 	if !groundBit(r) {
-		return 0, 0, 0, false
+		return
 	}
+	var heading, pitch, bank float64
 	if floatRotation {
-		r.IgnoreBytes(16)
+		raw, err := r.ReadBytes(16)
+		if err != nil {
+			return
+		}
+		var q [4]float64
+		for i := range q {
+			q[i] = float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[i*4:])))
+		}
+		a, b, c, w := q[0], q[1], q[2], q[3]
+		norm := a*a + b*b + c*c + w*w
+		if norm > 0 && !math.IsInf(norm, 0) {
+			heading = math.Atan2(2*(w*b-a*c), norm-2*(b*b+c*c))
+			pitch = math.Asin(max(-1, min(1, 2*(a*b+w*c)/norm)))
+			bank = math.Atan2(2*(w*a-b*c), norm-2*(a*a+c*c))
+		}
 		if groundBit(r) {
 			r.IgnoreBytes(84)
 		}
 	} else {
-		r.IgnoreBytes(6)
+		raw, err := r.ReadBytes(6)
+		if err != nil {
+			return
+		}
+		heading = float64(int16(binary.LittleEndian.Uint16(raw))) * math.Pi / 32767
+		pitch = float64(int16(binary.LittleEndian.Uint16(raw[2:]))) * math.Pi / 32767
+		bank = float64(int16(binary.LittleEndian.Uint16(raw[4:]))) * math.Pi / 32767
 	}
+	attitude = packedGroundRotation(heading, pitch, bank)
 	r.IgnoreBits(1)
 	if groundBit(r) {
 		raw, err := r.ReadBytes(12)
 		if err != nil {
-			return 0, 0, 0, false
+			return 0, 0, 0, 0, false
 		}
 		return float64(math.Float32frombits(binary.LittleEndian.Uint32(raw))),
 			float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[4:]))),
-			float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[8:]))), true
+			float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[8:]))), attitude, true
 	}
 	raw, err := r.ReadBytes(8)
 	if err != nil {
-		return 0, 0, 0, false
+		return 0, 0, 0, 0, false
 	}
 	a, b := binary.LittleEndian.Uint32(raw), binary.LittleEndian.Uint32(raw[4:])
 	x = (float64(a>>10)*4.7683727e-7 - 1) * 36000
 	y = float64((a&0x3ff)<<10|b>>22)*0.007629402 - 100
 	z = (float64(b&0x3fffff)*4.7683727e-7 - 1) * 36000
-	return x, y, z, true
+	return x, y, z, attitude, true
+}
+
+func packedGroundRotation(heading, pitch, bank float64) uint32 {
+	// Reuse the aircraft point's packed angle layout.
+	heading, bank = math.Remainder(heading, 2*math.Pi), math.Remainder(bank, 2*math.Pi)
+	value := uint32(math.Round(math.Abs(heading)*1023/math.Pi)) << 19
+	value |= uint32(math.Round(min(math.Abs(pitch)*2/math.Pi, 1)*511)) << 10
+	value |= uint32(math.Round(math.Abs(bank) * 1023 / math.Pi))
+	if heading < 0 {
+		value |= 1 << 31
+	}
+	if pitch < 0 {
+		value |= 1 << 30
+	}
+	if bank < 0 {
+		value |= 1 << 29
+	}
+	return value
 }

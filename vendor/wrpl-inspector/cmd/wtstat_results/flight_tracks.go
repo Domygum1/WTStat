@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -33,6 +34,12 @@ type flightPoint [5]float64
 // Each camera point carries time in milliseconds, yaw and pitch in centidegrees.
 type flightViewPoint [3]int64
 
+// Time in milliseconds, world quaternion scaled by 32767, then unit-relative world offset in centimeters.
+type flightCameraPoint [8]int64
+
+// A sight sample uses the camera angle layout plus its range in decimeters.
+type groundAimPoint [4]int64
+
 type flightTrack struct {
 	PlayerUID string              `json:"uid"`
 	Vehicle   string              `json:"vehicle"`
@@ -42,6 +49,9 @@ type flightTrack struct {
 	Removed   uint32              `json:"removed_ms,omitempty"`
 	Radar     []flightRadarSample `json:"radar,omitempty"`
 	View      []flightViewPoint   `json:"view,omitempty"`
+	Camera    []flightCameraPoint `json:"camera,omitempty"`
+	Gun       []flightViewPoint   `json:"gun,omitempty"`
+	Aim       []groundAimPoint    `json:"aim,omitempty"`
 }
 
 type flightPlayer struct {
@@ -54,20 +64,21 @@ type flightPlayer struct {
 }
 
 type flightReplay struct {
-	SessionID    string           `json:"sid"`
-	Map          string           `json:"map"`
-	Level        string           `json:"level"`
-	BattleGroup  string           `json:"battle_group"`
-	Duration     uint32           `json:"duration_ms"`
-	Players      []flightPlayer   `json:"players"`
-	Aircraft     []*flightTrack   `json:"aircraft"`
-	Ground       []*flightTrack   `json:"ground,omitempty"`
-	Stores       [][]storePoint   `json:"stores"`
-	StoreInfo    []storeInfo      `json:"store_info"`
-	Features     []missionFeature `json:"features"`
-	FlightErrors int              `json:"flight_errors"`
-	GroundErrors int              `json:"ground_errors,omitempty"`
-	StoreErrors  int              `json:"store_errors"`
+	SessionID    string             `json:"sid"`
+	Map          string             `json:"map"`
+	Level        string             `json:"level"`
+	BattleGroup  string             `json:"battle_group"`
+	Duration     uint32             `json:"duration_ms"`
+	Players      []flightPlayer     `json:"players"`
+	Aircraft     []*flightTrack     `json:"aircraft"`
+	Ground       []*flightTrack     `json:"ground,omitempty"`
+	Shells       []groundShellPoint `json:"shells,omitempty"`
+	Stores       [][]storePoint     `json:"stores"`
+	StoreInfo    []storeInfo        `json:"store_info"`
+	Features     []missionFeature   `json:"features"`
+	FlightErrors int                `json:"flight_errors"`
+	GroundErrors int                `json:"ground_errors,omitempty"`
+	StoreErrors  int                `json:"store_errors"`
 }
 
 type flightReader struct {
@@ -76,6 +87,7 @@ type flightReader struct {
 	model        packetfm.PacketFlightModelParser
 	tracks       map[*packetecs2.Entity]*flightTrack
 	ground       groundSyncReader
+	shells       groundShellReader
 	cameraOwners map[uint64]*packetecs2.Entity
 	stores       map[uint32][]storeSample
 	launches     map[uint32][]storeLaunch
@@ -196,6 +208,9 @@ func readFlightTracks(dir, hashes string) (*flightReplay, error) {
 		}
 	}
 	reader.output.Features = reader.mission.features()
+	slices.SortStableFunc(reader.output.Shells, func(a, b groundShellPoint) int {
+		return cmp.Compare(a[0], b[0])
+	})
 	return reader.output, nil
 }
 
@@ -261,6 +276,13 @@ func (r *flightReader) readPart(path string, part, last int) (map[string]any, er
 			}
 		case 6:
 			r.readEvents(&pkt)
+			if r.output.BattleGroup == "tank" {
+				r.readGroundShell(&pkt)
+			}
+		case 8:
+			if r.output.BattleGroup == "tank" {
+				r.shells.configure(pkt.PacketPayload)
+			}
 		}
 		pkt.Seq++
 	}
@@ -313,7 +335,7 @@ func (r *flightReader) readAircraft(pkt *packet.Packet) {
 
 func (r *flightReader) readUnitView(pkt *packet.Packet) {
 	camera, err := packetcamera.ReadCameraAngles(pkt)
-	if err != nil || camera == nil || !camera.LookValid {
+	if err != nil || camera == nil || (!camera.LookValid && !camera.GunValid) {
 		return
 	}
 	// The MPI ID uses a different generation encoding from ECS. The upper
@@ -331,17 +353,45 @@ func (r *flightReader) readUnitView(pkt *packet.Packet) {
 		return
 	}
 	r.cameraOwners[camera.EID] = entity
-	const centidegrees = 18000 / math.Pi
-	pitch, yaw := camera.Possible_looking_ang[0], camera.Possible_looking_ang[1]
-	point := flightViewPoint{int64(pkt.CurrentTime), int64(math.Round(float64(yaw) * centidegrees)),
-		int64(math.Round(float64(pitch) * centidegrees))}
-	if n := len(track.View); n != 0 && point[0] <= track.View[n-1][0] {
-		if point[0] == track.View[n-1][0] {
-			track.View[n-1] = point
+	if camera.LookValid {
+		track.View = appendViewPoint(track.View, pkt.CurrentTime, camera.Possible_looking_ang)
+		if !track.Ground && camera.PositionValid {
+			track.Camera = appendCameraPoint(track.Camera, camera)
 		}
-		return
 	}
-	track.View = append(track.View, point)
+	if track.Ground && camera.GunValid {
+		track.Gun = appendViewPoint(track.Gun, pkt.CurrentTime, camera.Possible_gun_cirlce_ang)
+	}
+}
+
+func appendCameraPoint(points []flightCameraPoint, camera *packetcamera.CameraAnglesData) []flightCameraPoint {
+	point := flightCameraPoint{int64(camera.CurrentTime)}
+	for i, value := range camera.LookRotation {
+		point[i+1] = int64(math.Round(float64(value) * 32767))
+	}
+	for i, value := range camera.Possible_position_offset {
+		point[i+5] = int64(math.Round(float64(value) * 100))
+	}
+	if n := len(points); n > 0 && point[0] <= points[n-1][0] {
+		if point[0] == points[n-1][0] {
+			points[n-1] = point
+		}
+		return points
+	}
+	return append(points, point)
+}
+
+func appendViewPoint(points []flightViewPoint, stamp uint32, pitchYaw [2]float32) []flightViewPoint {
+	const centidegrees = 18000 / math.Pi
+	point := flightViewPoint{int64(stamp), int64(math.Round(float64(pitchYaw[1]) * centidegrees)),
+		int64(math.Round(float64(pitchYaw[0]) * centidegrees))}
+	if n := len(points); n != 0 && point[0] <= points[n-1][0] {
+		if point[0] == points[n-1][0] {
+			points[n-1] = point
+		}
+		return points
+	}
+	return append(points, point)
 }
 
 func manualFlightSquads(results map[string]any) map[string]int {

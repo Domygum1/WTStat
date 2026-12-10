@@ -14,7 +14,7 @@ func TestGroundSyncSkipsWeaponAmmoBeforeNextUnit(t *testing.T) {
 	packet[10] = 0x40 // Ammo count 2 at bit offset 75, after the nine-byte header.
 	packet[15] = 0x80 // The next unit has a record.
 	reader := danet.NewBitReader(packet)
-	if err := skipGroundSyncTail(reader, 1); err != nil {
+	if _, err := readGroundSyncTail(reader, 1); err != nil {
 		t.Fatal(err)
 	}
 	if reader.BitOffset != 120 || !groundBit(reader) {

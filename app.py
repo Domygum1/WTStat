@@ -1354,6 +1354,12 @@ def detail(session: str):
         return add_event_vehicle_names(add_missile_names(add_battle_ratings(sid, data, c)))
 
 
+@lru_cache(maxsize=1)
+def aircraft_dimensions():
+    path = ROOT / "data" / "aircraft_dimensions.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
 @app.get("/api/replay/{session}/flight-tracks")
 def flight_tracks(session: str):
     sid = normalize_sid(session)
@@ -1391,6 +1397,11 @@ def flight_tracks(session: str):
                 if code not in air_names:
                     air_names[code] = vehicle(code)["name"]
                 item[f"{field}_name"] = air_names[code]
+    if playback.get("battle_group") != "tank":
+        dimensions = aircraft_dimensions()
+        for track in playback.get("aircraft", ()):
+            if size := dimensions.get(track.get("vehicle")):
+                track["dimensions_m"] = size
     names = missile_names()
     for store in playback.get("store_info", ()):
         if matched := names.get(store.get("model")):
