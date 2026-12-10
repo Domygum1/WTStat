@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>2D 飞行轨迹 · WTStat</title>
+  <title>飞行回放 · WTStat</title>
   <style>
     :root{color-scheme:dark;font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;background:#10141b;color:#e9edf2;--panel:#192330;--line:#314253;--muted:#a5b6c8;--blue:#72c4ff;--red:#ff9090;--store:#f6cb77}
     *{box-sizing:border-box}body{margin:0}button,select,input{font:inherit}a{color:#a6d6fb}button,select{border:1px solid #476078;color:#e9edf2;background:#233549;padding:7px 11px;border-radius:7px;cursor:pointer}button:hover,select:hover{background:#304861}button:disabled,input:disabled{opacity:.45;cursor:default}button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #eacc8b;outline-offset:3px}
@@ -30,6 +30,22 @@
     .radar-options,.radar-key{display:inline-flex;align-items:center;gap:8px}.radar-options{flex-wrap:wrap}
     .radar-options select{padding:3px 6px;font-size:12px}.radar-key{color:#a8de9e;white-space:nowrap}
     .radar-key i{width:16px;border-top:2px solid currentColor}.radar-key .dashed{border-top-style:dashed}
+    .radar-key .blinking{animation:radar-blink .8s steps(1,end) infinite}
+    @keyframes radar-blink{50%{opacity:.2}}
+    @media(prefers-reduced-motion:reduce){.radar-key .blinking{animation:none}}
+    .aircraft-options{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
+    .aircraft-options button{padding:3px 7px;font-size:12px}
+    .aircraft-options label{white-space:nowrap}.aircraft-options input{width:clamp(80px,13vw,130px);cursor:pointer}
+    .aircraft-options .mono{min-width:4ch;text-align:right}
+    .view-tools{position:absolute;top:12px;right:12px;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:7px;max-width:calc(100% - 24px)}
+    .view-tools .zoom{position:static}.view-switch{display:flex;gap:2px;border:1px solid #476078;border-radius:8px;padding:2px;background:#142333eb}
+    .view-switch button,.follow{padding:4px 8px;min-height:29px;font-size:12px;white-space:nowrap}
+    .view-switch button{border:1px solid transparent;background:transparent}.view-switch button:hover{background:#263d53}
+    .view-switch button[aria-pressed="true"],.follow[aria-pressed="true"]{background:#37628a;border-color:#568ab6}
+    .view-hint{position:absolute;right:12px;bottom:12px;max-width:calc(100% - 82px);padding:4px 7px;border-radius:5px;background:#142333d9;font-size:11px;color:#c5d5e4;pointer-events:none}
+    .plot canvas:focus-visible{outline:2px solid #eacc8b;outline-offset:-2px}
+    .plot .terrain-layer{position:absolute;inset:0;pointer-events:none}
+    #plot{position:relative}
     @media(max-width:850px){.playback-body{grid-template-columns:minmax(0,1fr) 272px}}
     @media(max-width:640px){.playback-body{display:grid;grid-template-columns:minmax(0,1fr)}.store-details{padding:10px}.store-legend{font-size:12px}}
   </style>
@@ -38,7 +54,7 @@
   <header class="header"><div class="header-inner"><a id="back" class="back" href="/">← 返回对局详情</a><span class="brand">WTStat</span></div></header>
   <main>
     <div class="heading">
-      <div><h1>2D 飞行轨迹</h1><p id="mapName" class="muted"></p></div>
+      <div><h1>飞行回放</h1><p id="mapName" class="muted"></p></div>
       <p id="coverage" class="status muted" aria-live="polite"></p>
     </div>
     <div id="loading" class="load-state">
@@ -57,12 +73,22 @@
       <div class="playback-body">
         <div class="scene">
           <div class="plot">
-            <canvas id="plot" aria-label="空战坐标俯视图，蓝队和红队用不同颜色标记"></canvas>
-            <div class="zoom">
-              <button id="zoomOut" type="button" aria-label="缩小">−</button>
-              <button id="zoomIn" type="button" aria-label="放大">+</button>
-              <button id="fit" type="button">全局</button>
+            <canvas id="terrainLayer" class="terrain-layer" aria-hidden="true" hidden></canvas>
+            <canvas id="plot" tabindex="0" aria-label="空战坐标俯视图"></canvas>
+            <div class="view-tools">
+              <div class="view-switch" role="group" aria-label="回放视角">
+                <button id="view2d" type="button" aria-pressed="true">2D</button>
+                <button id="view3d" type="button" aria-pressed="false">3D</button>
+              </div>
+              <button id="follow" class="follow" type="button" aria-pressed="false" title="跟随选定玩家的位置" hidden disabled>跟随</button>
+              <button id="followView" class="follow" type="button" aria-pressed="false" title="跟随选定玩家记录的视线方向" hidden disabled>跟随视角</button>
+              <div class="zoom">
+                <button id="zoomOut" type="button" aria-label="缩小">−</button>
+                <button id="zoomIn" type="button" aria-label="放大">+</button>
+                <button id="fit" type="button">全局</button>
+              </div>
             </div>
+            <p id="viewHint" class="view-hint" hidden></p>
           </div>
           <div class="options">
             <span id="blueCount" class="key blue"><i class="dot"></i><span>蓝队 0</span></span>
@@ -74,11 +100,22 @@
             <label id="lockOption" hidden title="按雷达导引头记录的位置匹配玩家"><input id="lockLines" type="checkbox" checked>TRK 锁定线</label>
             <span id="airRadarOption" class="radar-options" hidden>
               <label>机载雷达 <select id="airRadarMode"><option value="all">所有玩家</option><option value="selected">选定玩家</option><option value="off">不显示</option></select></label>
-              <span id="airRadarLegend" class="radar-options"><span class="radar-key"><i></i>锁定</span><span class="radar-key"><i class="dashed"></i>TWS</span></span>
+              <span id="airRadarLegend" class="radar-options">
+                <span class="radar-key"><i class="blinking"></i>锁定</span>
+                <span class="radar-key"><i></i>TWS 选中</span>
+                <span class="radar-key"><i class="dashed"></i>TWS 点迹</span>
+              </span>
             </span>
             <label id="backgroundOption" hidden><input id="background" type="checkbox" checked>地形底图</label>
             <label id="airfieldOption" hidden><input id="airfields" type="checkbox" checked>机场</label>
             <label id="zoneOption" hidden><input id="zones" type="checkbox" checked>战区</label>
+            <div id="aircraftOptions" class="aircraft-options" hidden>
+              <button id="aircraftStyle" type="button" title="切换飞机模型和箭头">飞机模型</button>
+              <label id="modelSizeOption">模型大小
+                <input id="modelSize" type="range" min="50" max="150" step="5" value="75">
+                <span id="modelSizeValue" class="mono muted" aria-hidden="true">75%</span>
+              </label>
+            </div>
           </div>
           <div class="selection"><span id="selectedText">点选标记或名单可查看玩家</span><button id="center" type="button" hidden>定位</button></div>
           <dl id="storeDetails" class="store-details mono" hidden>
@@ -98,13 +135,19 @@
       </div>
     </section>
   </main>
+  <script src="/flight-terrain.js"></script>
   <script>
     const $ = id => document.getElementById(id);
     const session = decodeURIComponent(location.pathname.split('/').pop());
     const searchedUID = new URLSearchParams(location.search).get('player');
     const canvas = $('plot');
+    const terrainLayer = $('terrainLayer');
     const ctx = canvas.getContext('2d');
     const timeline = $('timeline');
+    const modelSize = $('modelSize');
+    const aircraftStyle = $('aircraftStyle');
+    const modelSizeKey = 'wtstat.flight.modelSize';
+    const aircraftStyleKey = 'wtstat.flight.aircraftStyle';
     const colors = {1: '#72c4ff', 2: '#ff9090', searched: '#dec382', squadmate: '#a3bda6'};
     const storeColors = {radar: '#f6cb77', infrared: '#ef9b7e', optical: '#c9aaea', unknown: '#c1b9af'};
     const storeKinds = {radar: '雷达制导', infrared: 'IR · 红外导引头', optical: '光学制导'};
@@ -114,13 +157,54 @@
     const number = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 0});
     const seekerLabels = ['制导状态未知', 'TRK · 雷达导引头跟踪', '雷达导引头搜索', '雷达导引头状态切换', 'IR · 红外导引头'];
     const featureNames = {airfield: '机场', reload_airfield: '补给机场', bombing: '轰炸区', capture: '占领区', rearm: '补给区', exit: '离场区'};
+    // A generic airframe in Dagor body coordinates (+X nose, +Y up, Z wings).
+    const aircraftModel = {
+      vertices: [
+        [1.32, 0, 0], [.53, .2, 0], [.53, 0, -.18], [.53, -.14, 0], [.53, 0, .18],
+        [-.87, .13, 0], [-.87, 0, -.13], [-.87, -.11, 0], [-.87, 0, .13],
+        [.26, -.035, -.15], [-.43, -.055, -.94], [-.61, -.055, -.91], [-.56, -.035, -.14],
+        [.26, -.035, .15], [-.43, -.055, .94], [-.61, -.055, .91], [-.56, -.035, .14],
+        [-.42, .11, 0], [-.91, .64, 0], [-1.03, .1, 0],
+        [-.55, -.01, -.12], [-.96, -.03, -.49], [-1.1, -.03, -.15],
+        [-.55, -.01, .12], [-.96, -.03, .49], [-1.1, -.03, .15],
+        [.71, .095, 0], [.3, .255, 0], [.09, .14, -.09], [.09, .14, .09],
+      ],
+      faces: [
+        [[0, 1, 2], .93], [[0, 4, 1], 1], [[0, 2, 3], .64], [[0, 3, 4], .72],
+        [[1, 5, 6, 2], .9], [[1, 4, 8, 5], 1], [[2, 6, 7, 3], .62], [[3, 7, 8, 4], .71],
+        [[5, 8, 7, 6], .69], [[9, 10, 11, 12], .8], [[13, 16, 15, 14], .9],
+        [[17, 18, 19], .86], [[20, 21, 22], .83], [[23, 25, 24], .9],
+        [[26, 27, 28], .55], [[26, 29, 27], .65],
+      ],
+    };
     const pilots = new Map();
     const active = new Map();
     const visibleObjects = new Map();
+    const cameraKeyCodes = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight']);
+    const cameraKeys = new Set();
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    const maxPitch = 89 * Math.PI / 180;
+    const maxOrbitZoom = 4096;
+    const cameraGroundClearance = 2;
+    const orbit = {x: 0, y: 0, z: 0, yaw: -0.38, pitch: 0.66, zoom: 1, following: false, followView: false, fitWidth: 1, fitHeight: 1};
     let replay, selected, focusedPilot, bounds, duration = 0, time = 0;
     let frame = 0, previousFrame = null, playing = false, scrubPointer = null, resumeAfterDrag = false;
     let width = 0, height = 0, originX = 0, originZ = 0, zoom = 1;
     let drag = null, markers = [], basemap = null;
+    let viewMode = '2d', orbitProjection;
+    let terrainRenderer, raisedTerrain = false;
+    let previousCameraFrame = null;
+    let radarBlinkTimer = 0;
+    let showAircraftModels = true;
+
+    try {
+      const savedSize = localStorage.getItem(modelSizeKey);
+      if (savedSize !== null && Number.isFinite(Number(savedSize))) modelSize.value = savedSize;
+      showAircraftModels = localStorage.getItem(aircraftStyleKey) !== 'arrow';
+    } catch {
+      // The controls still work when browser storage is unavailable.
+    }
+    updateModelSizeLabel();
 
     $('back').href = '/?session=' + encodeURIComponent(session);
 
@@ -149,11 +233,11 @@
       if (gap === 0 && ms !== a[0]) return null;
       const frac = gap > 0 ? (ms - a[0]) / gap : 0;
       const headingStart = b === a && lo > 0 && continuous(points[lo - 1], a, limits) ? points[lo - 1] : a;
-      const dx = b[1] - headingStart[1], dz = b[3] - headingStart[3];
+      const dx = b[1] - headingStart[1], dy = b[2] - headingStart[2], dz = b[3] - headingStart[3];
       const seconds = (b[0] - headingStart[0]) / 1000;
       return {x: a[1] + (b[1] - a[1]) * frac, y: a[2] + (b[2] - a[2]) * frac,
-              z: a[3] + (b[3] - a[3]) * frac, dx, dz, index: lo,
-              speed: seconds > 0 ? Math.hypot(dx, b[2] - headingStart[2], dz) / seconds : null};
+              z: a[3] + (b[3] - a[3]) * frac, dx, dy, dz, index: lo, fraction: frac,
+              speed: seconds > 0 ? Math.hypot(dx, dy, dz) / seconds : null};
     }
 
     function scale() {
@@ -164,10 +248,114 @@
       return [width / 2 + (x - originX) * factor, height / 2 - (z - originZ) * factor];
     }
 
-    function grid(factor) {
-      const ideal = 75 / factor;
+    function prepareOrbit() {
+      const followed = orbit.following && active.get(focusedPilot);
+      let view = null;
+      if (followed) {
+        orbit.x = followed.x;
+        orbit.y = followed.y;
+        orbit.z = followed.z;
+        if (orbit.followView && !followed.destroyed) {
+          view = viewAt(followed.view, time);
+          if (view) [orbit.yaw, orbit.pitch] = view;
+        }
+      }
+      const surface = basemap?.heightfield?.heightAt(orbit.x, orbit.z) ?? 0;
+      orbit.y = Math.max(orbit.y, surface + cameraGroundClearance);
+      updateViewHint(followed, view);
+      const sinYaw = Math.sin(orbit.yaw), cosYaw = Math.cos(orbit.yaw);
+      const sinPitch = Math.sin(orbit.pitch), cosPitch = Math.cos(orbit.pitch);
+      const factor = Math.min(Math.max(width - 64, 1) / orbit.fitWidth, Math.max(height - 74, 1) / orbit.fitHeight) * orbit.zoom;
+      return {
+        factor,
+        // Camera right, up and away axes in replay world coordinates.
+        right: [cosYaw, 0, -sinYaw],
+        up: [sinYaw * sinPitch, cosPitch, cosYaw * sinPitch],
+        away: [sinYaw * cosPitch, -sinPitch, cosYaw * cosPitch],
+      };
+    }
+
+    function project(x, y, z, factor) {
+      if (viewMode === '2d') return screen(x, z, factor);
+      const {right, up} = orbitProjection;
+      const dx = x - orbit.x, dy = y - orbit.y, dz = z - orbit.z;
+      return [
+        width / 2 + (right[0] * dx + right[2] * dz) * factor,
+        height / 2 - (up[0] * dx + up[1] * dy + up[2] * dz) * factor,
+      ];
+    }
+
+    function projectPoint(point, factor) {
+      return project(point.x, point.y, point.z, factor);
+    }
+
+    function bodyRotation(heading, pitch, bank) {
+      const sh = Math.sin(heading / 2), ch = Math.cos(heading / 2);
+      const sp = Math.sin(pitch / 2), cp = Math.cos(pitch / 2);
+      const sb = Math.sin(bank / 2), cb = Math.cos(bank / 2);
+      return [sh * sp * cb + ch * cp * sb, sh * cp * cb + ch * sp * sb,
+        ch * sp * cb - sh * cp * sb, ch * cp * cb - sh * sp * sb];
+    }
+
+    function decodeRotation(packed) {
+      const heading = ((packed >>> 19) & 1023) * Math.PI / 1023 * (packed & 0x80000000 ? -1 : 1);
+      const pitch = ((packed >>> 10) & 511) * (Math.PI / 2) / 511 * (packed & 0x40000000 ? -1 : 1);
+      const bank = (packed & 1023) * Math.PI / 1023 * (packed & 0x20000000 ? -1 : 1);
+      return bodyRotation(heading, pitch, bank);
+    }
+
+    function aircraftRotation(track, point) {
+      const packed = track.points[point.index][4];
+      if (packed == null) {
+        return bodyRotation(Math.atan2(-point.dz, point.dx), Math.atan2(point.dy, Math.hypot(point.dx, point.dz)), 0);
+      }
+      const first = decodeRotation(packed);
+      const next = track.points[point.index + 1]?.[4];
+      if (!point.fraction || next == null) return first;
+      const second = decodeRotation(next);
+      const sign = first.reduce((sum, value, i) => sum + value * second[i], 0) < 0 ? -1 : 1;
+      const q = first.map((value, i) => value + point.fraction * (sign * second[i] - value));
+      const length = Math.hypot(...q);
+      return q.map(value => value / length);
+    }
+
+    function rotateBody([x, y, z], [a, b, c, w]) {
+      const tx = 2 * (b * z - c * y), ty = 2 * (c * x - a * z), tz = 2 * (a * y - b * x);
+      return [x + w * tx + b * tz - c * ty, y + w * ty + c * tx - a * tz, z + w * tz + a * ty - b * tx];
+    }
+
+    function drawAircraftModel(track, point, color, size, factor) {
+      const rotation = aircraftRotation(track, point);
+      const {away} = orbitProjection;
+      const vertices = aircraftModel.vertices.map(vertex => {
+        const [x, y, z] = rotateBody(vertex, rotation);
+        return {screen: project(point.x + x * size, point.y + y * size, point.z + z * size, factor),
+          depth: x * away[0] + y * away[1] + z * away[2]};
+      });
+      const faces = aircraftModel.faces.map(([indices, shade]) => ({
+        indices, shade, depth: indices.reduce((sum, index) => sum + vertices[index].depth, 0) / indices.length,
+      })).sort((a, b) => b.depth - a.depth);
+      const channels = [1, 3, 5].map(offset => Number.parseInt(color.slice(offset, offset + 2), 16));
+      ctx.strokeStyle = '#101923';
+      ctx.lineWidth = .65;
+      for (const {indices, shade} of faces) {
+        ctx.fillStyle = `rgb(${channels.map(value => Math.round(value * shade)).join(',')})`;
+        ctx.beginPath();
+        ctx.moveTo(...vertices[indices[0]].screen);
+        for (const index of indices.slice(1)) ctx.lineTo(...vertices[index].screen);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    function gridSpacing(ideal) {
       const decade = 10 ** Math.floor(Math.log10(ideal));
-      const spacing = ([1, 2, 5, 10].find(n => n * decade >= ideal)) * decade;
+      return [1, 2, 5, 10].find(n => n * decade >= ideal) * decade;
+    }
+
+    function grid(factor) {
+      const spacing = gridSpacing(75 / factor);
       const xmin = originX - width / (2 * factor), xmax = originX + width / (2 * factor);
       const zmin = originZ - height / (2 * factor), zmax = originZ + height / (2 * factor);
       ctx.strokeStyle = basemap && $('background').checked ? '#c5d8ec35' : '#233749';
@@ -196,14 +384,82 @@
       ctx.fillText('Z ↑ · X →', 14, 20);
     }
 
+    function orbitGrid(factor) {
+      const [minX, minZ, maxX, maxZ] = basemap && $('background').checked ? basemap.bounds : [
+        bounds.x - bounds.spanX / 2, bounds.z - bounds.spanZ / 2,
+        bounds.x + bounds.spanX / 2, bounds.z + bounds.spanZ / 2,
+      ];
+      const spacing = gridSpacing(Math.max(75 / factor, (maxX - minX) / 48, (maxZ - minZ) / 48));
+      function groundLine(x1, z1, x2, z2) {
+        ctx.moveTo(...project(x1, 0, z1, factor));
+        ctx.lineTo(...project(x2, 0, z2, factor));
+      }
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#bed6e63b';
+      ctx.beginPath();
+      for (let x = Math.ceil(minX / spacing) * spacing; x < maxX; x += spacing) groundLine(x, minZ, x, maxZ);
+      for (let z = Math.ceil(minZ / spacing) * spacing; z < maxZ; z += spacing) groundLine(minX, z, maxX, z);
+      ctx.stroke();
+      ctx.strokeStyle = '#7a92a8';
+      ctx.beginPath();
+      ctx.moveTo(...project(minX, 0, minZ, factor));
+      for (const [x, z] of [[maxX, minZ], [maxX, maxZ], [minX, maxZ]]) {
+        ctx.lineTo(...project(x, 0, z, factor));
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+
+    function orbitAxes() {
+      const {right, up} = orbitProjection;
+      const ox = 33, oy = height - 35;
+      ctx.font = '11px Segoe UI, sans-serif';
+      ['#e99a87', '#a8de9e', '#8ccafb'].forEach((color, axis) => {
+        const x = ox + 20 * right[axis], y = oy - 20 * up[axis];
+        ctx.strokeStyle = ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(ox, oy);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+        ctx.fillText('XYZ'[axis], x + (x < ox ? -9 : 3), y + (y < oy ? -3 : 10));
+      });
+    }
+
     function drawMap(factor) {
       if (!basemap || !$('background').checked) return;
       const [minX, minZ, maxX, maxZ] = basemap.bounds;
-      const [left, top] = screen(minX, maxZ, factor);
-      const [right, bottom] = screen(maxX, minZ, factor);
+      const [left, top] = project(minX, 0, maxZ, factor);
+      const [right, rightY] = project(maxX, 0, maxZ, factor);
+      const [bottomX, bottom] = project(minX, 0, minZ, factor);
+      const east = [right - left, rightY - top];
+      const south = [bottomX - left, bottom - top];
+      if (east[0] * south[1] - east[1] * south[0] <= 0) return;
+      ctx.save();
       ctx.globalAlpha = 0.78;
-      ctx.drawImage(basemap.image, left, top, right - left, bottom - top);
-      ctx.globalAlpha = 1;
+      ctx.transform(...east, ...south, left, top);
+      ctx.drawImage(basemap.image, 0, 0, 1, 1);
+      ctx.restore();
+    }
+
+    function drawTerrain(factor) {
+      raisedTerrain = false;
+      if (viewMode === '3d' && basemap?.heightfield && $('background').checked) {
+        if (terrainRenderer === undefined) {
+          try {
+            terrainRenderer = flightTerrain.renderer(terrainLayer, basemap.heightfield, basemap);
+          } catch (error) {
+            console.warn('Terrain initialization failed', error);
+            terrainRenderer = null;
+          }
+        }
+        raisedTerrain = Boolean(terrainRenderer?.draw(orbitProjection, orbit, canvas));
+      }
+      terrainLayer.hidden = !raisedTerrain;
+      if (!raisedTerrain) drawMap(factor);
+    }
+
+    function groundHeight(x, z) {
+      return raisedTerrain ? basemap.heightfield.heightAt(x, z) ?? 0 : 0;
     }
 
     function label(text, x, y, fill) {
@@ -222,11 +478,15 @@
       const uid = `feature:${index}`;
       const name = featureNames[feature.kind];
       const color = colors[feature.team] || '#dfd0ff';
-      const corner = feature.points.map(([x, z]) => screen(x, z, factor));
+      const runwayHeights = airport && raisedTerrain ? feature.endpoint_heights : null;
+      const corner = feature.points.map(([x, z], i) => project(x, runwayHeights?.[i] ?? groundHeight(x, z), z, factor));
       const [wx, wz] = feature.points.reduce(([x, z], point) => [x + point[0] / corner.length, z + point[1] / corner.length], [0, 0]);
-      const [x, y] = screen(wx, wz, factor);
+      const elevation = airport && feature.endpoint_heights?.length
+        ? (feature.endpoint_heights[0] + feature.endpoint_heights[1]) / 2 : feature.center_height;
+      const worldY = runwayHeights?.length ? elevation : groundHeight(wx, wz);
+      const [x, y] = project(wx, worldY, wz, factor);
       const team = feature.team === 1 ? '蓝队' : feature.team === 2 ? '红队' : '';
-      visibleObjects.set(uid, {x: wx, z: wz, name: team + name});
+      visibleObjects.set(uid, {x: wx, y: worldY, z: wz, name: team + name, elevation});
       markers.push({uid, x, y});
       ctx.save();
       ctx.strokeStyle = color;
@@ -248,7 +508,18 @@
         for (const c of corner.slice(1)) ctx.lineTo(...c);
         ctx.closePath();
       } else if (feature.radius) {
-        ctx.arc(x, y, feature.radius * factor, 0, Math.PI * 2);
+        if (viewMode === '2d') {
+          ctx.arc(x, y, feature.radius * factor, 0, Math.PI * 2);
+        } else {
+          const startX = wx + feature.radius;
+          ctx.moveTo(...project(startX, groundHeight(startX, wz), wz, factor));
+          for (let i = 1; i < 36; i++) {
+            const angle = i * Math.PI / 18;
+            const worldX = wx + Math.cos(angle) * feature.radius, worldZ = wz + Math.sin(angle) * feature.radius;
+            ctx.lineTo(...project(worldX, groundHeight(worldX, worldZ), worldZ, factor));
+          }
+          ctx.closePath();
+        }
       }
       if (!airport) {
         ctx.globalAlpha = 0.18;
@@ -266,18 +537,18 @@
         ctx.strokeStyle = '#101923';
         ctx.stroke();
       }
-      if (airport || uid === selected || zoom >= 2) label(name, x + 8, y - 6, color);
+      if (airport || uid === selected || (viewMode === '3d' ? orbit.zoom : zoom) >= 2) label(name, x + 8, y - 6, color);
       ctx.restore();
     }
 
     function tail(points, p, factor, span, limits) {
       ctx.beginPath();
-      ctx.moveTo(...screen(p.x, p.z, factor));
+      ctx.moveTo(...projectPoint(p, factor));
       let previous = points[p.index];
       for (let i = p.index; i >= 0; i--) {
-        const [stamp, x, , z] = points[i];
+        const [stamp, x, y, z] = points[i];
         if (stamp < time - span || !continuous(points[i], previous, limits)) break;
-        ctx.lineTo(...screen(x, z, factor));
+        ctx.lineTo(...project(x, y, z, factor));
         previous = points[i];
       }
       ctx.stroke();
@@ -303,6 +574,21 @@
         else hi = mid;
       }
       return lo;
+    }
+
+    function viewAt(points, ms) {
+      if (!points?.length) return null;
+      const index = countAt(points, ms, point => point[0]) - 1;
+      const current = points[index];
+      const maxGap = 400;
+      if (!current || ms - current[0] > maxGap) return null;
+      const [stamp, yaw, pitch] = current;
+      const next = points[index + 1];
+      const radians = Math.PI / 18000;
+      if (!next || next[0] - stamp > maxGap) return [yaw * radians, pitch * radians];
+      const fraction = (ms - stamp) / (next[0] - stamp);
+      const yawDelta = (next[1] - yaw + 54000) % 36000 - 18000;
+      return [(yaw + yawDelta * fraction) * radians, (pitch + (next[2] - pitch) * fraction) * radians];
     }
 
     function lockTarget(trackers, at, estimate, launcher) {
@@ -347,43 +633,68 @@
       if (chosen) ctx.stroke();
     }
 
+    function radarLockAlpha(hasLock) {
+      if (!hasLock || reducedMotion.matches || document.hidden) {
+        if (radarBlinkTimer) clearTimeout(radarBlinkTimer);
+        radarBlinkTimer = 0;
+        return .95;
+      }
+      const now = performance.now();
+      const interval = 400;
+      if (!radarBlinkTimer) {
+        radarBlinkTimer = setTimeout(() => {
+          radarBlinkTimer = 0;
+          draw();
+        }, interval - now % interval + 1);
+      }
+      return Math.floor(now / interval) % 2 ? .2 : .95;
+    }
+
     function drawRadarLinks(factor, mode) {
-      if (mode === 'off') return;
-      const locks = [], scans = [];
-      for (const [uid, aircraft] of active) {
-        if (aircraft.destroyed || !aircraft.radar || (mode === 'selected' && uid !== focusedPilot)) continue;
-        const index = countAt(aircraft.radar, time, frame => frame.since_ms) - 1;
-        const sample = aircraft.radar[index];
-        if (!sample || time >= sample.until_ms) continue;
-        const lock = active.get(sample.lock);
-        if (lock && !lock.destroyed) locks.push([aircraft, lock]);
-        for (const targetUID of sample.tws || []) {
-          if (targetUID === sample.lock) continue;
-          const target = active.get(targetUID);
-          if (target && !target.destroyed) scans.push([aircraft, target]);
+      const locks = [], designations = [], scans = [];
+      if (mode !== 'off') {
+        for (const [uid, aircraft] of active) {
+          if (aircraft.destroyed || !aircraft.radar || (mode === 'selected' && uid !== focusedPilot)) continue;
+          const index = countAt(aircraft.radar, time, frame => frame.since_ms) - 1;
+          const sample = aircraft.radar[index];
+          if (!sample || time >= sample.until_ms) continue;
+          const lock = active.get(sample.lock);
+          if (lock && !lock.destroyed) locks.push([aircraft, lock]);
+          for (const targetUID of sample.tws || []) {
+            if (targetUID === sample.lock) continue;
+            const target = active.get(targetUID);
+            if (!target || target.destroyed) continue;
+            const links = sample.tws_selected?.includes(targetUID) ? designations : scans;
+            links.push([aircraft, target]);
+          }
         }
       }
-      if (!locks.length && !scans.length) return;
+      const lockAlpha = radarLockAlpha(locks.length > 0);
+      if (!locks.length && !designations.length && !scans.length) return;
       ctx.save();
       ctx.strokeStyle = '#a8de9e';
-      if (scans.length) {
-        ctx.lineWidth = 1;
-        ctx.globalAlpha = mode === 'selected' ? .65 : .35;
-        ctx.setLineDash([4, 5]);
+      for (const [links, dash, alpha, width] of [
+        [scans, [4, 5], mode === 'selected' ? .65 : .35, 1],
+        [designations, [], .85, 1.25],
+      ]) {
+        if (!links.length) continue;
+        ctx.setLineDash(dash);
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = width;
         ctx.beginPath();
-        for (const [source, target] of scans) {
-          ctx.moveTo(...screen(source.x, source.z, factor));
-          ctx.lineTo(...screen(target.x, target.z, factor));
+        for (const [source, target] of links) {
+          ctx.moveTo(...projectPoint(source, factor));
+          ctx.lineTo(...projectPoint(target, factor));
         }
         ctx.stroke();
       }
       ctx.setLineDash([]);
-      ctx.globalAlpha = .9;
+      ctx.globalAlpha = lockAlpha;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (const [source, target] of locks) {
-        const [x, y] = screen(source.x, source.z, factor);
-        const [tx, ty] = screen(target.x, target.z, factor);
+        const [x, y] = projectPoint(source, factor);
+        const [tx, ty] = projectPoint(target, factor);
         const distance = Math.hypot(tx - x, ty - y);
         ctx.moveTo(x, y);
         if (distance < 24) {
@@ -402,82 +713,123 @@
       ctx.restore();
     }
 
+    function collectStores() {
+      const stores = [];
+      if (!$('stores').checked) return stores;
+      const showLocks = $('lockLines').checked;
+      for (const [index, points] of replay.stores.entries()) {
+        const p = pointAt(points, time, storeLimits);
+        if (!p) continue;
+        const uid = `store:${index}`;
+        const [at, , , , speed, seeker, lostFor, distance, load, ...estimate] = points[p.index];
+        const info = replay.store_info[index] || {};
+        const targetUID = seeker === 1 && lostFor === 0 && (showLocks || uid === selected)
+          ? lockTarget(replay.aircraft, at, estimate, info.launcher_uid) : null;
+        const kind = info.kind || 'unknown';
+        const name = info.model_name || info.model || '型号未知';
+        const point = {...p, ...info, kind, name, speed, seeker, lostFor, distance, load, targetUID};
+        visibleObjects.set(uid, point);
+        stores.push({uid, points, point});
+      }
+      return stores;
+    }
+
+    function drawStoreLinks(stores, factor) {
+      if (!$('lockLines').checked) return;
+      ctx.save();
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      for (const {uid, point} of stores) {
+        const target = active.get(point.targetUID);
+        if (!target) continue;
+        ctx.globalAlpha = uid === selected ? .85 : .45;
+        ctx.strokeStyle = storeColors[point.kind] || storeColors.unknown;
+        ctx.beginPath();
+        ctx.moveTo(...projectPoint(point, factor));
+        ctx.lineTo(...projectPoint(target, factor));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawStore({uid, points, point}, factor) {
+      const [x, y] = projectPoint(point, factor);
+      if (x < -25 || x > width + 25 || y < -25 || y > height + 25) return;
+      markers.push({uid, x, y});
+      const chosen = uid === selected;
+      const color = storeColors[point.kind] || storeColors.unknown;
+      ctx.strokeStyle = ctx.fillStyle = color;
+      ctx.lineWidth = chosen ? 2 : 1;
+      ctx.globalAlpha = 0.58;
+      tail(points, point, factor, chosen ? 12000 : 3000, storeLimits);
+      ctx.globalAlpha = 1;
+      if (chosen) { ctx.strokeStyle = '#fff1e4'; ctx.lineWidth = 1; }
+      paintStore(point.kind, chosen, x, y);
+      if (focusedPilot && point.launcher_uid === focusedPilot) {
+        ctx.strokeStyle = '#d5f3ff';
+        ctx.lineWidth = 1.35;
+        ctx.beginPath();
+        ctx.arc(x, y, chosen ? 9 : 7, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (chosen) label(point.name, x + 8, y - 7, color);
+    }
+
     function draw() {
       if (!replay || !width || !height) return;
       ctx.clearRect(0, 0, width, height);
-      const factor = scale();
-      drawMap(factor);
-      grid(factor);
       active.clear();
       visibleObjects.clear();
       markers = [];
-      replay.features.forEach((feature, index) => drawFeature(feature, index, factor));
       const teamCounts = {1: 0, 2: 0};
-      const aircraftToDraw = [], selectedTracks = [];
+      const aircraft = [];
       for (const track of replay.aircraft) {
         const point = aircraftAt(track);
         const pilot = pilots.get(track.uid);
         if (!point || !pilot) continue;
         if (!point.destroyed && active.get(track.uid)?.destroyed !== false) teamCounts[pilot.team]++;
-        if (!active.has(track.uid) || !point.destroyed) active.set(track.uid, {...point, radar: track.radar});
-        if (track.uid === focusedPilot) selectedTracks.push([track, point, pilot]);
-        else aircraftToDraw.push([track, point, pilot]);
+        if (!active.has(track.uid) || !point.destroyed) active.set(track.uid, {...point, radar: track.radar, view: track.view});
+        aircraft.push({track, point, pilot});
       }
+      const is3D = viewMode === '3d';
+      if (is3D) orbitProjection = prepareOrbit();
+      const factor = is3D ? orbitProjection.factor : scale();
+      drawTerrain(factor);
+      if (is3D) {
+        if (!raisedTerrain) orbitGrid(factor);
+        orbitAxes();
+      } else grid(factor);
+      replay.features.forEach((feature, index) => drawFeature(feature, index, factor));
+      const stores = collectStores();
       drawRadarLinks(factor, $('airRadarMode').value);
-      for (const [track, point, pilot] of aircraftToDraw) drawAircraft(track, point, pilot, factor);
-      let activeStores = 0;
-      if ($('stores').checked) {
-        for (const [index, points] of replay.stores.entries()) {
-          const p = pointAt(points, time, storeLimits);
-          if (!p) continue;
-          activeStores++;
-          const uid = `store:${index}`;
-          const chosen = uid === selected;
-          const [at, , , , speed, seeker, lostFor, distance, load, ...estimate] = points[p.index];
-          const info = replay.store_info[index] || {};
-          const kind = info.kind || 'unknown';
-          const targetUID = seeker === 1 && lostFor === 0 && ($('lockLines').checked || chosen)
-            ? lockTarget(replay.aircraft, at, estimate, info.launcher_uid) : null;
-          const target = active.get(targetUID);
-          const name = info.model_name || info.model || '型号未知';
-          const color = storeColors[kind] || storeColors.unknown;
-          visibleObjects.set(uid, {...p, ...info, name, speed, seeker, lostFor, distance, load, targetUID});
-          const [x, y] = screen(p.x, p.z, factor);
-          if (target && $('lockLines').checked) {
-            ctx.save();
-            ctx.globalAlpha = chosen ? .85 : .45;
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 1;
-            ctx.setLineDash([4, 4]);
-            ctx.beginPath();
-            ctx.moveTo(x, y);
-            ctx.lineTo(...screen(target.x, target.z, factor));
-            ctx.stroke();
-            ctx.restore();
-          }
-          if (x < -25 || x > width + 25 || y < -25 || y > height + 25) continue;
-          markers.push({uid, x, y});
-          ctx.strokeStyle = ctx.fillStyle = color;
-          ctx.lineWidth = chosen ? 2 : 1;
-          ctx.globalAlpha = 0.58;
-          tail(points, p, factor, chosen ? 12000 : 3000, storeLimits);
-          ctx.globalAlpha = 1;
-          if (chosen) { ctx.strokeStyle = '#fff1e4'; ctx.lineWidth = 1; }
-          paintStore(kind, chosen, x, y);
-          if (focusedPilot && info.launcher_uid === focusedPilot) {
-            ctx.strokeStyle = '#d5f3ff';
-            ctx.lineWidth = 1.35;
-            ctx.beginPath();
-            ctx.arc(x, y, chosen ? 9 : 7, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-          if (chosen) label(name, x + 8, y - 7, color);
+      drawStoreLinks(stores, factor);
+      if (is3D) {
+        const modelScale = showAircraftModels
+          ? modelSize.valueAsNumber / 100 * Math.max(1, Math.min(2.2, Math.sqrt(orbit.zoom)))
+          : 0;
+        const {away} = orbitProjection;
+        const objects = [...aircraft, ...stores];
+        for (const item of objects) {
+          const {x, y, z} = item.point;
+          item.depth = x * away[0] + y * away[1] + z * away[2];
+        }
+        objects.sort((a, b) => b.depth - a.depth);
+        for (const item of objects) {
+          if (item.track) drawAircraft(item.track, item.point, item.pilot, factor, modelScale);
+          else drawStore(item, factor);
+        }
+      } else {
+        for (const {track, point, pilot} of aircraft) {
+          if (track.uid !== focusedPilot) drawAircraft(track, point, pilot, factor);
+        }
+        for (const store of stores) drawStore(store, factor);
+        for (const {track, point, pilot} of aircraft) {
+          if (track.uid === focusedPilot) drawAircraft(track, point, pilot, factor);
         }
       }
-      for (const [track, point, pilot] of selectedTracks) drawAircraft(track, point, pilot, factor);
       $('blueCount').lastElementChild.textContent = `蓝队 ${teamCounts[1]}`;
       $('redCount').lastElementChild.textContent = `红队 ${teamCounts[2]}`;
-      $('storeLabel').textContent = $('stores').checked ? `导弹／火箭 ${activeStores}` : '导弹／火箭';
+      $('storeLabel').textContent = $('stores').checked ? `导弹／火箭 ${stores.length}` : '导弹／火箭';
       for (const [uid, pilot] of pilots) {
         const point = active.get(uid);
         pilot.button.classList.toggle('active', Boolean(point && !point.destroyed));
@@ -493,7 +845,7 @@
       showSelection();
     }
 
-    function drawAircraft(track, p, pilot, factor) {
+    function drawAircraft(track, p, pilot, factor, modelScale = 0) {
       const color = colors[pilot.highlight] || colors[pilot.team];
       const highlighted = track.uid === focusedPilot;
       const opacity = p.destroyed ? .35 : 1;
@@ -504,34 +856,58 @@
         tail(track.points, p, factor, highlighted ? 30000 : 12000, aircraftLimits);
         ctx.globalAlpha = 1;
       }
-      const [x, y] = screen(p.x, p.z, factor);
-      if (x < -15 || x > width + 15 || y < -15 || y > height + 15) return;
-      markers.push({uid: track.uid, x, y});
+      const [x, y] = projectPoint(p, factor);
+      const modelPixels = (highlighted ? 12 : 8) * modelScale;
+      const radius = modelPixels ? 1.34 * modelPixels : 11;
+      if (x < -radius || x > width + radius || y < -radius || y > height + radius) return;
+      markers.push({uid: track.uid, x, y, radius: Math.max(11, radius)});
       ctx.globalAlpha = opacity;
       if (highlighted) {
+        const ground = groundHeight(p.x, p.z);
+        if (viewMode === '3d' && p.y > ground) {
+          const [gx, gy] = project(p.x, ground, p.z, factor);
+          ctx.strokeStyle = '#f4f8fc70';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(gx, gy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
         ctx.strokeStyle = '#f4f8fc';
         ctx.lineWidth = 1.3;
         ctx.beginPath();
-        ctx.arc(x, y, 12, 0, Math.PI * 2);
+        ctx.arc(x, y, modelPixels ? radius : 12, 0, Math.PI * 2);
         ctx.stroke();
       }
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(Math.atan2(p.dx, p.dz));
-      ctx.fillStyle = color;
-      ctx.strokeStyle = '#101923';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(0, -7);
-      ctx.lineTo(5.5, 5.5);
-      ctx.lineTo(0, 3);
-      ctx.lineTo(-5.5, 5.5);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.fill();
-      ctx.restore();
+      if (modelPixels) {
+        drawAircraftModel(track, p, color, modelPixels / factor, factor);
+      } else {
+        let angle = Math.atan2(p.dx, p.dz);
+        if (viewMode === '3d') {
+          const [dx, dy, dz] = rotateBody([1, 0, 0], aircraftRotation(track, p));
+          const {right, up} = orbitProjection;
+          angle = Math.atan2(right[0] * dx + right[2] * dz, up[0] * dx + up[1] * dy + up[2] * dz);
+        }
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.fillStyle = color;
+        ctx.strokeStyle = '#101923';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -7);
+        ctx.lineTo(5.5, 5.5);
+        ctx.lineTo(0, 3);
+        ctx.lineTo(-5.5, 5.5);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fill();
+        ctx.restore();
+      }
       if (highlighted || pilot.highlight || $('labels').checked) {
-        label(pilot.name, x + 9, y - 8, color);
+        label(pilot.name, x + (modelPixels ? radius + 3 : 9), y - 8, color);
       }
       ctx.globalAlpha = 1;
     }
@@ -562,6 +938,7 @@
           setText($('storeTarget'), pilots.get(object.targetUID)?.name || '未识别');
         } else {
           details.push(`X ${number.format(object.x)} m`, `Z ${number.format(object.z)} m`);
+          if (object.elevation != null) details.push(`高度 ${number.format(object.elevation)} m`);
         }
         text = details.join(' · ');
       } else if (selected && !pilot) {
@@ -583,6 +960,7 @@
         selected = selected === uid ? focusedPilot : uid;
       }
       for (const [id, pilot] of pilots) pilot.button.setAttribute('aria-pressed', String(id === focusedPilot));
+      updateFollowControl();
       draw();
     }
 
@@ -595,12 +973,27 @@
       draw();
     }
 
+    function requestFrame() {
+      if (!frame) frame = requestAnimationFrame(animate);
+    }
+
+    function cancelIdleFrame() {
+      if (playing || cameraKeys.size) return;
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+
     function animate(now) {
-      if (!playing) return;
-      if (previousFrame !== null) seek(time + (now - previousFrame) * Number($('rate').value));
-      previousFrame = now;
-      if (time >= duration) pause();
-      else frame = requestAnimationFrame(animate);
+      frame = 0;
+      const moved = cameraKeys.size > 0 && moveCamera(now);
+      const advancePlayback = playing && previousFrame !== null;
+      if (advancePlayback) seek(time + (now - previousFrame) * Number($('rate').value));
+      if (playing) {
+        previousFrame = now;
+        if (time >= duration) pause();
+      }
+      if (moved && !advancePlayback) draw();
+      if (playing || cameraKeys.size) requestFrame();
     }
 
     function play() {
@@ -609,13 +1002,13 @@
       previousFrame = null;
       playing = true;
       $('play').textContent = '暂停';
-      frame = requestAnimationFrame(animate);
+      requestFrame();
     }
 
     function pause() {
-      cancelAnimationFrame(frame);
       previousFrame = null;
       playing = false;
+      cancelIdleFrame();
       $('play').textContent = '播放';
     }
 
@@ -637,13 +1030,37 @@
     }
 
     function fit() {
-      originX = bounds.x;
-      originZ = bounds.z;
-      zoom = 1;
+      if (viewMode === '3d') {
+        resetOrbit();
+        updateFollowControl();
+      } else {
+        originX = bounds.x;
+        originZ = bounds.z;
+        zoom = 1;
+      }
       draw();
     }
 
+    function resetOrbit() {
+      orbit.x = bounds.x;
+      orbit.y = bounds.y;
+      orbit.z = bounds.z;
+      orbit.zoom = 1;
+      orbit.following = false;
+      orbit.followView = false;
+      // Fit the battle at the current angle. Rotating afterward keeps the zoom fixed.
+      const sinYaw = Math.abs(Math.sin(orbit.yaw)), cosYaw = Math.abs(Math.cos(orbit.yaw));
+      const spanAway = sinYaw * bounds.spanX + cosYaw * bounds.spanZ;
+      orbit.fitWidth = cosYaw * bounds.spanX + sinYaw * bounds.spanZ;
+      orbit.fitHeight = Math.max(1, Math.abs(Math.sin(orbit.pitch)) * spanAway + Math.cos(orbit.pitch) * bounds.spanY);
+    }
+
     function zoomView(multiplier, x = width / 2, y = height / 2) {
+      if (viewMode === '3d') {
+        scaleOrbit(multiplier);
+        draw();
+        return;
+      }
       const old = scale();
       zoom = Math.max(1, Math.min(32, zoom * multiplier));
       const next = scale();
@@ -652,25 +1069,142 @@
       draw();
     }
 
+    function scaleOrbit(multiplier) {
+      orbit.zoom = Math.max(0.65, Math.min(maxOrbitZoom, orbit.zoom * multiplier));
+    }
+
+    function rotateOrbit(yaw, pitch) {
+      if (orbit.followView) {
+        orbit.followView = false;
+        updateFollowControl();
+      }
+      orbit.yaw = yaw % (Math.PI * 2);
+      orbit.pitch = Math.max(-maxPitch, Math.min(maxPitch, pitch));
+      draw();
+    }
+
+    function moveCamera(now) {
+      const elapsed = Math.max(0, Math.min(50, now - previousCameraFrame));
+      previousCameraFrame = now;
+      const forward = Number(cameraKeys.has('KeyW')) - Number(cameraKeys.has('KeyS'));
+      const strafe = Number(cameraKeys.has('KeyD')) - Number(cameraKeys.has('KeyA'));
+      const climb = Number(cameraKeys.has('ShiftLeft') || cameraKeys.has('ShiftRight'))
+        - Number(cameraKeys.has('ControlLeft') || cameraKeys.has('ControlRight'));
+      const length = Math.hypot(forward, strafe, climb);
+      if (!length || !elapsed || !orbitProjection?.factor) return false;
+
+      const pixels = 240 * elapsed / (1000 * length);
+      const distance = pixels / orbitProjection.factor;
+      const previousZoom = orbit.zoom;
+      // In the orthographic view, show forward/backward travel by changing
+      // the scale around the same viewing axis.
+      if (forward) scaleOrbit(Math.exp(forward * pixels / height));
+      if (!strafe && !climb && orbit.zoom === previousZoom) return false;
+      if (orbit.following) {
+        orbit.following = false;
+        orbit.followView = false;
+        updateFollowControl();
+      }
+      const [rightX, , rightZ] = orbitProjection.right;
+      orbit.x += strafe * rightX * distance;
+      orbit.y += climb * distance;
+      orbit.z += strafe * rightZ * distance;
+      return true;
+    }
+
+    function clearCameraKeys() {
+      cameraKeys.clear();
+      previousCameraFrame = null;
+      cancelIdleFrame();
+    }
+
+    function updateViewHint(followed = active.get(focusedPilot), view = null) {
+      const hint = orbit.following && !followed ? '等待所选玩家的坐标'
+        : orbit.followView ? (view ? '跟随玩家视角 · 拖动可手动旋转' : '此时没有玩家视角记录')
+        : document.activeElement === canvas ? 'W/S 前后 · A/D 横移 · Shift 上升 · Ctrl 下降'
+        : '点画面后用 W/S 前后 · A/D 横移 · Shift/Ctrl 升降';
+      setText($('viewHint'), hint);
+    }
+
+    function setView(mode) {
+      if (mode === viewMode) return;
+      viewMode = mode;
+      const is3D = mode === '3d';
+      $('view2d').setAttribute('aria-pressed', String(!is3D));
+      $('view3d').setAttribute('aria-pressed', String(is3D));
+      $('follow').hidden = !is3D;
+      $('followView').hidden = !is3D;
+      $('viewHint').hidden = !is3D;
+      $('aircraftOptions').hidden = !is3D;
+      if (is3D) updateAircraftStyle();
+      else clearCameraKeys();
+      canvas.setAttribute('aria-label', is3D ? '空战三维视图，方向键旋转，W/S 前进后退，A/D 横移，Shift 上升，Ctrl 下降' : '空战坐标俯视图');
+      if (is3D) canvas.focus({preventScroll: true});
+      draw();
+    }
+
+    function updateAircraftStyle() {
+      aircraftStyle.textContent = showAircraftModels ? '飞机模型' : '箭头';
+      aircraftStyle.setAttribute('aria-label', showAircraftModels ? '当前为飞机模型，切换为箭头' : '当前为箭头，切换为飞机模型');
+      $('modelSizeOption').hidden = !showAircraftModels;
+    }
+
+    function updateModelSizeLabel() {
+      const value = modelSize.value + '%';
+      $('modelSizeValue').textContent = value;
+      modelSize.setAttribute('aria-valuetext', value);
+    }
+
+    function updateFollowControl() {
+      const tracks = pilots.get(focusedPilot)?.tracks;
+      const hasTrack = Boolean(tracks?.length);
+      const hasView = Boolean(tracks?.some(track => track.view?.length));
+      if (!hasTrack) orbit.following = false;
+      if (!hasView) orbit.followView = false;
+      $('follow').disabled = !hasTrack;
+      $('follow').setAttribute('aria-pressed', String(orbit.following && !orbit.followView));
+      $('followView').disabled = !hasView;
+      $('followView').setAttribute('aria-pressed', String(orbit.followView));
+      $('followView').title = hasView ? '跟随选定玩家记录的视线方向' : '请选择有视角记录的玩家';
+    }
+
+    function toggleFollow(followView) {
+      if (!focusedPilot) return;
+      orbit.following = !orbit.following || orbit.followView !== followView;
+      orbit.followView = orbit.following && followView;
+      if (orbit.following) orbit.zoom = Math.max(orbit.zoom, 3);
+      updateFollowControl();
+      draw();
+    }
+
     function initPlayback(data, terrain) {
       const first = Math.min(...data.aircraft.map(track => track.points[0][0]));
       if (!Number.isFinite(first)) throw Error('这场回放没有能关联到玩家的飞机坐标。');
-      let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+      let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity, minY = 0, maxY = 0;
       for (const points of [...data.aircraft.map(track => track.points), ...data.stores]) {
-        for (const [, x, , z] of points) {
+        for (const [, x, y, z] of points) {
           minX = Math.min(minX, x);
           minZ = Math.min(minZ, z);
           maxX = Math.max(maxX, x);
           maxZ = Math.max(maxZ, z);
+          minY = Math.min(minY, y);
+          maxY = Math.max(maxY, y);
         }
       }
       basemap = terrain;
+      if (basemap?.heightfield && !flightTerrain.matchesAirfields(basemap.heightfield, data.features)) {
+        basemap.heightfield = null;
+      }
       if (basemap) {
         const [left, bottom, right, top] = basemap.bounds;
         minX = Math.min(minX, left);
         minZ = Math.min(minZ, bottom);
         maxX = Math.max(maxX, right);
         maxZ = Math.max(maxZ, top);
+        if (basemap.heightfield) {
+          minY = Math.min(minY, basemap.heightfield.lowest);
+          maxY = Math.max(maxY, basemap.heightfield.highest);
+        }
       }
       for (const feature of data.features) {
         for (const [x, z] of feature.points) {
@@ -680,7 +1214,11 @@
           maxZ = Math.max(maxZ, z);
         }
       }
-      bounds = {x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, spanX: Math.max(200, maxX - minX), spanZ: Math.max(200, maxZ - minZ), first};
+      bounds = {
+        x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2,
+        spanX: Math.max(200, maxX - minX), spanY: maxY - minY, spanZ: Math.max(200, maxZ - minZ), first,
+      };
+      resetOrbit();
       const tracksByPlayer = new Map();
       for (const track of data.aircraft) {
         if (!tracksByPlayer.has(track.uid)) tracksByPlayer.set(track.uid, []);
@@ -755,10 +1293,14 @@
         const response = await fetch(`/api/flight-map/${encodeURIComponent(level)}`);
         if (!response.ok) return null;
         const terrain = await response.json();
+        const heightfield = terrain.heightmap ? fetch(terrain.heightmap).then(async result => {
+          if (!result.ok) return null;
+          return flightTerrain.parse(await result.arrayBuffer(), terrain.bounds);
+        }).catch(() => null) : null;
         const image = new Image();
         image.src = terrain.image;
         await image.decode();
-        return {...terrain, image};
+        return {...terrain, image, heightfield: await heightfield};
       } catch {
         return null;
       }
@@ -805,9 +1347,38 @@
     $('zoomIn').onclick = () => zoomView(1.4);
     $('zoomOut').onclick = () => zoomView(1 / 1.4);
     $('fit').onclick = fit;
+    $('view2d').onclick = () => setView('2d');
+    $('view3d').onclick = () => setView('3d');
+    modelSize.oninput = () => {
+      updateModelSizeLabel();
+      draw();
+    };
+    modelSize.onchange = () => {
+      try { localStorage.setItem(modelSizeKey, modelSize.value); } catch {}
+    };
+    aircraftStyle.onclick = () => {
+      showAircraftModels = !showAircraftModels;
+      updateAircraftStyle();
+      try { localStorage.setItem(aircraftStyleKey, showAircraftModels ? 'model' : 'arrow'); } catch {}
+      draw();
+    };
+    $('follow').onclick = () => toggleFollow(false);
+    $('followView').onclick = () => toggleFollow(true);
     $('center').onclick = () => {
       const point = active.get(selected) || visibleObjects.get(selected);
-      if (point) { originX = point.x; originZ = point.z; draw(); }
+      if (!point) return;
+      if (viewMode === '3d') {
+        orbit.following = false;
+        orbit.followView = false;
+        orbit.x = point.x;
+        orbit.y = point.y;
+        orbit.z = point.z;
+        updateFollowControl();
+      } else {
+        originX = point.x;
+        originZ = point.z;
+      }
+      draw();
     };
     canvas.addEventListener('wheel', event => {
       if (event.ctrlKey || event.metaKey) return;
@@ -815,29 +1386,76 @@
       const rect = canvas.getBoundingClientRect();
       zoomView(event.deltaY < 0 ? 1.16 : 1 / 1.16, event.clientX - rect.left, event.clientY - rect.top);
     }, {passive: false});
+    canvas.addEventListener('keydown', event => {
+      if (viewMode !== '3d' || !replay || event.metaKey || event.altKey) return;
+      if (cameraKeyCodes.has(event.code)) {
+        if (event.ctrlKey && event.key !== 'Control' &&
+            !cameraKeys.has('ControlLeft') && !cameraKeys.has('ControlRight')) return;
+        event.preventDefault();
+        if (!cameraKeys.size) previousCameraFrame = performance.now();
+        cameraKeys.add(event.code);
+        requestFrame();
+        return;
+      }
+      if (event.ctrlKey) return;
+      const step = 0.12;
+      switch (event.key) {
+        case 'ArrowLeft': rotateOrbit(orbit.yaw - step, orbit.pitch); break;
+        case 'ArrowRight': rotateOrbit(orbit.yaw + step, orbit.pitch); break;
+        case 'ArrowUp': rotateOrbit(orbit.yaw, orbit.pitch - step); break;
+        case 'ArrowDown': rotateOrbit(orbit.yaw, orbit.pitch + step); break;
+        case '+':
+        case '=': zoomView(1.4); break;
+        case '-': zoomView(1 / 1.4); break;
+        default: return;
+      }
+      event.preventDefault();
+    });
+    canvas.addEventListener('keyup', event => {
+      if (!cameraKeys.delete(event.code)) return;
+      event.preventDefault();
+      if (!cameraKeys.size) clearCameraKeys();
+    });
+    canvas.addEventListener('focus', () => { if (!orbit.followView) updateViewHint(); });
+    canvas.addEventListener('blur', () => {
+      clearCameraKeys();
+      if (!orbit.followView) updateViewHint();
+    });
+    window.addEventListener('blur', clearCameraKeys);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) clearCameraKeys();
+      draw();
+    });
+    reducedMotion.addEventListener('change', draw);
     canvas.onpointerdown = event => {
       if (event.button !== 0 || drag) return;
-      drag = {x: event.clientX, y: event.clientY, startX: originX, startZ: originZ};
+      drag = {pointer: event.pointerId, x: event.clientX, y: event.clientY,
+              startX: originX, startZ: originZ, yaw: orbit.yaw, pitch: orbit.pitch};
       canvas.setPointerCapture(event.pointerId);
     };
     canvas.onpointermove = event => {
-      if (!drag) return;
+      if (drag?.pointer !== event.pointerId) return;
       const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) < 4) return;
       drag.moved = true;
       canvas.classList.add('dragging');
+      if (viewMode === '3d') {
+        rotateOrbit(drag.yaw - dx * 0.008, drag.pitch + dy * 0.006);
+        return;
+      }
       originX = drag.startX - dx / scale();
       originZ = drag.startZ + dy / scale();
       draw();
     };
     canvas.onpointerup = event => {
-      if (drag && !drag.moved) {
+      if (drag?.pointer !== event.pointerId) return;
+      if (!drag.moved) {
         const rect = canvas.getBoundingClientRect();
         const x = event.clientX - rect.left, y = event.clientY - rect.top;
-        let clicked = null, distance = 11;
-        for (const marker of markers) {
+        let clicked = null, distance = Infinity;
+        for (const marker of viewMode === '3d' ? [...markers].reverse() : markers) {
           const delta = Math.hypot(marker.x - x, marker.y - y);
-          if (delta >= distance) continue;
+          if (delta >= distance || delta >= (marker.radius ?? 11)) continue;
           clicked = marker;
           distance = delta;
         }
@@ -846,10 +1464,19 @@
       drag = null;
       canvas.classList.remove('dragging');
     };
-    canvas.onlostpointercapture = canvas.onpointercancel = () => {
+    canvas.onlostpointercapture = canvas.onpointercancel = event => {
+      if (drag?.pointer !== event.pointerId) return;
       drag = null;
       canvas.classList.remove('dragging');
     };
+    terrainLayer.addEventListener('webglcontextlost', event => {
+      event.preventDefault();
+      draw();
+    });
+    terrainLayer.addEventListener('webglcontextrestored', () => {
+      terrainRenderer = undefined;
+      draw();
+    });
     new ResizeObserver(resize).observe(canvas);
     load();
   </script>

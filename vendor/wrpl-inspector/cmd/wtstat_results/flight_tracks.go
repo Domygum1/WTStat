@@ -15,6 +15,7 @@ import (
 	"github.com/maxsupermanhd/wrpl-inspector/v3/wrpl"
 	"github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/carve"
 	"github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/packet"
+	packetcamera "github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/packet/parser/cameraAnglesParser"
 	packetecs2 "github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/packet/parser/ecs2"
 	packetfm "github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/packet/parser/fm"
 	packetkill "github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/packet/parser/kill"
@@ -26,8 +27,11 @@ var (
 	errNotAirBattle     = errors.New("flight playback requires an air battle")
 )
 
-// Each point carries replay time in milliseconds followed by world X, Y, Z.
-type flightPoint [4]float64
+// Each point carries time in milliseconds, world X/Y/Z, and packed Euler angles.
+type flightPoint [5]float64
+
+// Each camera point carries time in milliseconds, yaw and pitch in centidegrees.
+type flightViewPoint [3]int64
 
 type flightTrack struct {
 	PlayerUID string              `json:"uid"`
@@ -36,6 +40,7 @@ type flightTrack struct {
 	Destroyed uint32              `json:"destroyed_ms,omitempty"`
 	Removed   uint32              `json:"removed_ms,omitempty"`
 	Radar     []flightRadarSample `json:"radar,omitempty"`
+	View      []flightViewPoint   `json:"view,omitempty"`
 }
 
 type flightPlayer struct {
@@ -62,19 +67,20 @@ type flightReplay struct {
 }
 
 type flightReader struct {
-	matcher  *packet.ParserMatcher
-	slots    *packetslot.PacketSlotParser
-	model    packetfm.PacketFlightModelParser
-	aircraft map[*packetecs2.Entity]*flightTrack
-	stores   map[uint32][]storeSample
-	launches map[uint32][]storeLaunch
-	weapons  *flightWeapons
-	radars   flightRadarCatalog
-	loadouts map[*packetecs2.Entity]map[uint32]string
-	ecs      *packetecs2.PacketECSParser
-	deaths   []flightDeath
-	mission  missionPositionReader
-	output   *flightReplay
+	matcher      *packet.ParserMatcher
+	slots        *packetslot.PacketSlotParser
+	model        packetfm.PacketFlightModelParser
+	aircraft     map[*packetecs2.Entity]*flightTrack
+	cameraOwners map[uint64]*packetecs2.Entity
+	stores       map[uint32][]storeSample
+	launches     map[uint32][]storeLaunch
+	weapons      *flightWeapons
+	radars       flightRadarCatalog
+	loadouts     map[*packetecs2.Entity]map[uint32]string
+	ecs          *packetecs2.PacketECSParser
+	deaths       []flightDeath
+	mission      missionPositionReader
+	output       *flightReplay
 }
 
 func readFlightTracks(dir, hashes string) (*flightReplay, error) {
@@ -101,16 +107,17 @@ func readFlightTracks(dir, hashes string) (*flightReplay, error) {
 	ecs := packetecs2.NewPacketECSParser(*components)
 	slots := &packetslot.PacketSlotParser{}
 	reader := flightReader{
-		matcher:  packet.NewParserMatcher([]packet.PacketParser{ecs, slots, &packetkill.PacketKillParser{ECS: &ecs.Mgr}}),
-		slots:    slots,
-		ecs:      ecs,
-		model:    packetfm.PacketFlightModelParser{ECS: &ecs.Mgr},
-		aircraft: make(map[*packetecs2.Entity]*flightTrack),
-		stores:   make(map[uint32][]storeSample),
-		launches: make(map[uint32][]storeLaunch),
-		loadouts: make(map[*packetecs2.Entity]map[uint32]string),
-		mission:  newMissionPositionReader(),
-		output:   &flightReplay{Players: []flightPlayer{}, Aircraft: []*flightTrack{}, Stores: [][]storePoint{}, StoreInfo: []storeInfo{}},
+		matcher:      packet.NewParserMatcher([]packet.PacketParser{ecs, slots, &packetkill.PacketKillParser{ECS: &ecs.Mgr}}),
+		slots:        slots,
+		ecs:          ecs,
+		model:        packetfm.PacketFlightModelParser{ECS: &ecs.Mgr},
+		aircraft:     make(map[*packetecs2.Entity]*flightTrack),
+		cameraOwners: make(map[uint64]*packetecs2.Entity),
+		stores:       make(map[uint32][]storeSample),
+		launches:     make(map[uint32][]storeLaunch),
+		loadouts:     make(map[*packetecs2.Entity]map[uint32]string),
+		mission:      newMissionPositionReader(),
+		output:       &flightReplay{Players: []flightPlayer{}, Aircraft: []*flightTrack{}, Stores: [][]storePoint{}, StoreInfo: []storeInfo{}},
 	}
 	reader.weapons = loadFlightWeapons()
 	reader.radars = flightRadarCatalog{
@@ -236,6 +243,7 @@ func (r *flightReader) readPart(path string, part, last int) (map[string]any, er
 		case 4:
 			r.readEvents(&pkt)
 			r.mission.read(&pkt)
+			r.readAircraftView(&pkt)
 			if isStoreSync(pkt.PacketPayload) {
 				if err := readStoreSync(pkt.PacketPayload[4:], pkt.CurrentTime, r.stores); err != nil {
 					r.output.StoreErrors++
@@ -286,11 +294,44 @@ func (r *flightReader) readAircraft(pkt *packet.Packet) {
 			r.aircraft[entity] = track
 			r.output.Aircraft = append(r.output.Aircraft, track)
 		}
-		track.Points = appendFlightPoint(track.Points, pkt.CurrentTime, float64(data.PosX), float64(data.PosY), float64(data.PosZ))
+		track.Points = appendFlightPoint(track.Points, pkt.CurrentTime, float64(data.PosX), float64(data.PosY), float64(data.PosZ), data.EulerBytes)
 		if r.radars.archive != nil {
 			r.readAircraftRadar(track, pkt.CurrentTime, data)
 		}
 	}
+}
+
+func (r *flightReader) readAircraftView(pkt *packet.Packet) {
+	camera, err := packetcamera.ReadCameraAngles(pkt)
+	if err != nil || camera == nil || !camera.LookValid {
+		return
+	}
+	// The MPI ID uses a different generation encoding from ECS. The upper
+	// bits index the same unit. Keep an established ID bound to its lifetime.
+	index := camera.EID >> 10
+	if index > packetecs2.ENTITY_INDEX_MASK {
+		return
+	}
+	entity := r.ecs.Mgr.Entities[uint32(index)]
+	track := r.aircraft[entity]
+	if track == nil || (track.Removed != 0 && pkt.CurrentTime >= track.Removed) {
+		return
+	}
+	if known := r.cameraOwners[camera.EID]; known != nil && known != entity {
+		return
+	}
+	r.cameraOwners[camera.EID] = entity
+	const centidegrees = 18000 / math.Pi
+	pitch, yaw := camera.Possible_looking_ang[0], camera.Possible_looking_ang[1]
+	point := flightViewPoint{int64(pkt.CurrentTime), int64(math.Round(float64(yaw) * centidegrees)),
+		int64(math.Round(float64(pitch) * centidegrees))}
+	if n := len(track.View); n != 0 && point[0] <= track.View[n-1][0] {
+		if point[0] == track.View[n-1][0] {
+			track.View[n-1] = point
+		}
+		return
+	}
+	track.View = append(track.View, point)
 }
 
 func manualFlightSquads(results map[string]any) map[string]int {
@@ -456,11 +497,11 @@ func (r *flightReader) storeLaunch(id uint32, first storeSample) storeInfo {
 	return storeInfo{}
 }
 
-func appendFlightPoint(points []flightPoint, stamp uint32, x, y, z float64) []flightPoint {
+func appendFlightPoint(points []flightPoint, stamp uint32, x, y, z float64, attitude uint32) []flightPoint {
 	if !validFlightPosition(x, y, z) {
 		return points
 	}
-	point := flightPoint{float64(stamp), x, y, z}
+	point := flightPoint{float64(stamp), x, y, z, float64(attitude)}
 	if len(points) > 0 {
 		last := &points[len(points)-1]
 		if (*last)[0] > point[0] {

@@ -13,11 +13,13 @@ import (
 )
 
 type missionFeature struct {
-	Kind   string       `json:"kind"`
-	Team   uint8        `json:"team"`
-	Since  uint32       `json:"since_ms"`
-	Points [][2]float64 `json:"points"`
-	Radius float64      `json:"radius,omitempty"`
+	Kind            string       `json:"kind"`
+	Team            uint8        `json:"team"`
+	Since           uint32       `json:"since_ms"`
+	Points          [][2]float64 `json:"points"`
+	EndpointHeights []float64    `json:"endpoint_heights,omitempty"`
+	CenterHeight    *float64     `json:"center_height,omitempty"`
+	Radius          float64      `json:"radius,omitempty"`
 }
 
 type missionArea struct {
@@ -92,17 +94,24 @@ func (p *missionPositionReader) readAirfield(fields map[uint16][]byte) {
 	if len(fields[2]) != 1 || len(fields[12]) != 12 || len(fields[13]) != 12 {
 		return
 	}
+	// Mobile deck entries carry a parent entity and a float in place of the
+	// airfield name. Their endpoints are relative to the deck.
+	if len(fields[3]) > 0 && len(fields[14]) == 4 {
+		return
+	}
 	id := fields[2][0]
 	if _, exists := p.airfields[id]; exists {
 		return
 	}
 	ends := make([][2]float64, 0, 2)
+	heights := make([]float64, 0, 2)
 	for _, field := range []uint16{12, 13} {
 		x, y, z := missionFloat(fields[field]), missionFloat(fields[field][4:]), missionFloat(fields[field][8:])
 		if !validFlightPosition(x, y, z) {
 			return
 		}
 		ends = append(ends, [2]float64{x, z})
+		heights = append(heights, y)
 	}
 	if ends[0] == ends[1] {
 		return
@@ -115,7 +124,7 @@ func (p *missionPositionReader) readAirfield(fields map[uint16][]byte) {
 	if bytes.HasSuffix(fields[14], []byte("_reload")) {
 		kind = "reload_airfield"
 	}
-	p.airfields[id] = missionFeature{Kind: kind, Team: team, Points: ends}
+	p.airfields[id] = missionFeature{Kind: kind, Team: team, Points: ends, EndpointHeights: heights}
 }
 
 func (p *missionPositionReader) readArea(fields map[uint16][]byte, stamp uint32) {
@@ -149,7 +158,8 @@ func (p *missionPositionReader) features() []missionFeature {
 		}
 		m := area.matrix
 		center := [2]float64{m[9], m[11]}
-		feature := missionFeature{Kind: zone.kind, Team: zone.team, Since: max(area.stamp, zone.stamp), Points: [][2]float64{center}}
+		feature := missionFeature{Kind: zone.kind, Team: zone.team, Since: max(area.stamp, zone.stamp),
+			Points: [][2]float64{center}, CenterHeight: &m[10]}
 		xAxis, zAxis := math.Hypot(m[0], m[2]), math.Hypot(m[6], m[8])
 		if area.shape == 0 && xAxis > 0 && math.Abs(xAxis-zAxis) < xAxis*0.02 {
 			feature.Radius = xAxis

@@ -1,0 +1,177 @@
+'use strict';
+
+// WTH1 stores a regular X/Z grid of little-endian uint16 heights.
+const flightTerrain = {
+  parse(buffer, bounds) {
+    if (buffer.byteLength < 32) throw Error('Incomplete terrain header');
+    const view = new DataView(buffer);
+    if (view.getUint32(0, true) !== 0x31485457) throw Error('Unknown terrain format');
+    const width = view.getUint32(4, true), height = view.getUint32(8, true);
+    const x0 = view.getFloat32(12, true), z0 = view.getFloat32(16, true);
+    const cell = view.getFloat32(20, true), base = view.getFloat32(24, true), range = view.getFloat32(28, true);
+    if (width < 2 || height < 2 || width > 1025 || height > 1025 || buffer.byteLength !== 32 + 2 * width * height ||
+        ![x0, z0, cell, base, range].every(Number.isFinite) || cell <= 0 || range <= 0) {
+      throw Error('Invalid terrain dimensions');
+    }
+    const extent = [x0, z0, x0 + (width - 1) * cell, z0 + (height - 1) * cell];
+    if (extent.some((edge, i) => Math.abs(edge - bounds[i]) > 0.01)) {
+      throw Error('Terrain extent does not match the map');
+    }
+    const heights = new Float32Array(width * height);
+    let lowest = Infinity, highest = -Infinity;
+    for (let i = 0; i < heights.length; i++) {
+      const y = base + view.getUint16(32 + 2 * i, true) * range / 65535;
+      heights[i] = y;
+      lowest = Math.min(lowest, y);
+      highest = Math.max(highest, y);
+    }
+    return {
+      width, height, x0, z0, cell, heights, lowest, highest,
+      heightAt(x, z) {
+        const column = (x - x0) / cell, row = (z - z0) / cell;
+        if (column < 0 || row < 0 || column > width - 1 || row > height - 1) return null;
+        const ix = Math.min(Math.floor(column), width - 2), iz = Math.min(Math.floor(row), height - 2);
+        const u = column - ix, v = row - iz;
+        const i = iz * width + ix;
+        const a = heights[i], b = heights[i + 1], c = heights[i + width], d = heights[i + width + 1];
+        // Use the same triangle split as the rendered mesh.
+        return u + v <= 1 ? a + u * (b - a) + v * (c - a) : d + (1 - v) * (b - d) + (1 - u) * (c - d);
+      },
+    };
+  },
+
+  matchesAirfields(grid, features) {
+    const differences = [];
+    for (const {kind, points, endpoint_heights: elevations} of features) {
+      if (!kind.endsWith('airfield') || !elevations) continue;
+      for (const [i, [x, z]] of points.entries()) {
+        if (!Number.isFinite(elevations[i])) continue;
+        const ground = grid.heightAt(x, z);
+        differences.push(ground === null ? Infinity : Math.abs(ground - elevations[i]));
+      }
+    }
+    // Allow local relief and runway structures on a downsampled mesh.
+    differences.sort((a, b) => a - b);
+    return differences.length < 4 || differences[Math.floor(differences.length / 2)] <= 150;
+  },
+
+  renderer(canvas, grid, map) {
+    const gl = canvas.getContext('webgl2', {antialias: true, preserveDrawingBuffer: true});
+    if (!gl) return null;
+    const vertexShader = `#version 300 es
+      layout(location = 0) in vec3 position;
+      layout(location = 1) in vec3 normal;
+      uniform vec3 focus;
+      uniform vec3 rightAxis, upAxis, awayAxis;
+      uniform vec2 viewScale;
+      uniform vec4 mapBounds;
+      out vec2 uv;
+      out vec3 surfaceNormal;
+      void main() {
+        vec3 p = position - focus;
+        gl_Position = vec4(dot(p, rightAxis) * viewScale.x, dot(p, upAxis) * viewScale.y,
+                           dot(p, awayAxis) * 0.0000005, 1.0);
+        uv = vec2((position.x - mapBounds.x) / (mapBounds.z - mapBounds.x),
+                  (mapBounds.w - position.z) / (mapBounds.w - mapBounds.y));
+        surfaceNormal = normal;
+      }`;
+    const fragmentShader = `#version 300 es
+      precision mediump float;
+      uniform sampler2D mapImage;
+      in vec2 uv;
+      in vec3 surfaceNormal;
+      out vec4 color;
+      void main() {
+        float light = dot(normalize(surfaceNormal), normalize(vec3(-0.45, 0.8, -0.38)));
+        color = vec4(texture(mapImage, uv).rgb * (0.76 + 0.28 * max(light, 0.0)), 1.0);
+      }`;
+    function compile(type, source) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+      return shader;
+    }
+    const vertex = compile(gl.VERTEX_SHADER, vertexShader), fragment = compile(gl.FRAGMENT_SHADER, fragmentShader);
+    const program = gl.createProgram();
+    gl.attachShader(program, vertex);
+    gl.attachShader(program, fragment);
+    gl.linkProgram(program);
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    const uniforms = Object.fromEntries(['focus', 'rightAxis', 'upAxis', 'awayAxis', 'viewScale', 'mapBounds', 'mapImage']
+      .map(name => [name, gl.getUniformLocation(program, name)]));
+    const {width, height, x0, z0, cell, heights} = grid;
+    const vertices = new Float32Array(width * height * 6);
+    const indices = new Uint32Array((width - 1) * (height - 1) * 6);
+    let offset = 0;
+    for (let z = 0; z < height; z++) {
+      for (let x = 0; x < width; x++) {
+        const i = z * width + x, j = i * 6;
+        vertices[j] = x0 + x * cell;
+        vertices[j + 1] = heights[i];
+        vertices[j + 2] = z0 + z * cell;
+        vertices[j + 3] = heights[i - (x > 0 ? 1 : 0)] - heights[i + (x < width - 1 ? 1 : 0)];
+        vertices[j + 4] = 2 * cell;
+        vertices[j + 5] = heights[i - (z > 0 ? width : 0)] - heights[i + (z < height - 1 ? width : 0)];
+        if (z === height - 1 || x === width - 1) continue;
+        indices[offset++] = i;
+        indices[offset++] = i + width;
+        indices[offset++] = i + 1;
+        indices[offset++] = i + 1;
+        indices[offset++] = i + width;
+        indices[offset++] = i + width + 1;
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, map.image);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.uniform1i(uniforms.mapImage, 0);
+    gl.uniform4fv(uniforms.mapBounds, map.bounds);
+    gl.enable(gl.DEPTH_TEST);
+    // The replay camera basis projects the top of the terrain clockwise.
+    gl.frontFace(gl.CW);
+    gl.enable(gl.CULL_FACE);
+    gl.clearColor(0, 0, 0, 0);
+    if (gl.getError() !== gl.NO_ERROR) return null;
+    let previousCamera;
+    const count = indices.length;
+    return {
+      draw(projection, orbit, overlay) {
+        if (gl.isContextLost()) return false;
+        const {clientWidth, clientHeight, width: pixelWidth, height: pixelHeight} = overlay;
+        const key = [orbit.x, orbit.y, orbit.z, orbit.yaw, orbit.pitch, projection.factor, clientWidth, clientHeight, pixelWidth, pixelHeight].join(',');
+        if (key === previousCamera) return true;
+        previousCamera = key;
+        if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+          canvas.width = pixelWidth;
+          canvas.height = pixelHeight;
+        }
+        gl.viewport(0, 0, pixelWidth, pixelHeight);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.uniform3f(uniforms.focus, orbit.x, orbit.y, orbit.z);
+        gl.uniform3fv(uniforms.rightAxis, projection.right);
+        gl.uniform3fv(uniforms.upAxis, projection.up);
+        gl.uniform3fv(uniforms.awayAxis, projection.away);
+        gl.uniform2f(uniforms.viewScale, 2 * projection.factor / clientWidth, 2 * projection.factor / clientHeight);
+        gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+        return true;
+      },
+    };
+  },
+};

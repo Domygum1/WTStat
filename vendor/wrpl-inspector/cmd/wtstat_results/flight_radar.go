@@ -8,10 +8,11 @@ import (
 )
 
 type flightRadarSample struct {
-	Since uint32   `json:"since_ms"`
-	Until uint32   `json:"until_ms"`
-	Lock  string   `json:"lock,omitempty"`
-	TWS   []string `json:"tws,omitempty"`
+	Since       uint32   `json:"since_ms"`
+	Until       uint32   `json:"until_ms"`
+	Lock        string   `json:"lock,omitempty"`
+	TWS         []string `json:"tws,omitempty"`
+	TWSSelected []string `json:"tws_selected,omitempty"`
 }
 
 type flightRadarMode uint8
@@ -99,7 +100,7 @@ func (c *flightRadarCatalog) sensorDefinition(file string) *flightRadarSensor {
 
 func (r *flightReader) readAircraftRadar(track *flightTrack, stamp uint32, data *packetfm.FMData) {
 	sensors := r.radars.aircraftSensors(track.Vehicle)
-	var sttContacts []uint32
+	var sttContacts, twsContacts []uint32
 	var tws []string
 	hasSTT, hasTWS := false, false
 	for _, sensor := range data.SensorsData {
@@ -112,6 +113,7 @@ func (r *flightReader) readAircraftRadar(track *flightTrack, stamp uint32, data 
 			sttContacts = append(sttContacts, sensor.Unk2...)
 		case radarTrackWhileScan:
 			hasTWS = true
+			twsContacts = append(twsContacts, sensor.Unk2...)
 			for _, contact := range sensor.Unk2 {
 				if uid := r.radarTarget(track, contact, stamp); uid != "" {
 					tws = append(tws, uid)
@@ -119,27 +121,37 @@ func (r *flightReader) readAircraftRadar(track *flightTrack, stamp uint32, data 
 			}
 		}
 	}
-	lock := ""
-	if hasSTT {
-		for _, target := range data.TargetsData {
-			if target.Unk0 != 6 || !target.Unk18 {
-				continue
+	var locks, selected []string
+	for _, target := range data.TargetsData {
+		if target.Unk0 != 6 || !target.Unk18 {
+			continue
+		}
+		// Assign the designation to a sensor using the recorded entity ID.
+		// A radar scan and another sensor's lock can coexist.
+		inSTT := hasSTT && ((!hasTWS && len(sttContacts) == 0) || slices.Contains(sttContacts, target.Unk19))
+		inTWS := slices.Contains(twsContacts, target.Unk19)
+		if !inSTT && !inTWS {
+			continue
+		}
+		uid := r.radarTarget(track, target.Unk19, stamp)
+		if uid == "" {
+			continue
+		}
+		if inSTT {
+			if !slices.Contains(locks, uid) {
+				locks = append(locks, uid)
 			}
-			// A TWS designation can coexist with another sensor's lock.
-			if (hasTWS || len(sttContacts) != 0) && !slices.Contains(sttContacts, target.Unk19) {
-				continue
-			}
-			if uid := r.radarTarget(track, target.Unk19, stamp); uid != "" {
-				if lock != "" && lock != uid {
-					lock = ""
-					break
-				}
-				lock = uid
-			}
+		} else {
+			selected = append(selected, uid)
 		}
 	}
 	slices.Sort(tws)
-	recordRadarSample(track, stamp, lock, slices.Compact(tws))
+	slices.Sort(selected)
+	sample := flightRadarSample{Since: stamp, TWS: slices.Compact(tws), TWSSelected: slices.Compact(selected)}
+	if len(locks) == 1 {
+		sample.Lock = locks[0]
+	}
+	recordRadarSample(track, sample)
 }
 
 func (r *flightReader) radarTarget(source *flightTrack, contact uint32, stamp uint32) string {
@@ -155,18 +167,20 @@ func (r *flightReader) radarTarget(source *flightTrack, contact uint32, stamp ui
 	return target.PlayerUID
 }
 
-func recordRadarSample(track *flightTrack, stamp uint32, lock string, tws []string) {
+func recordRadarSample(track *flightTrack, sample flightRadarSample) {
 	// Aircraft sync normally arrives every 250 ms. A gap must not keep a
 	// stale lock displayed indefinitely when the next state is missing.
 	const maxAge = 750
+	stamp := sample.Since
+	sample.Until = stamp + maxAge
 	if len(track.Radar) != 0 {
 		last := &track.Radar[len(track.Radar)-1]
 		if stamp < last.Since {
 			return
 		}
 		if stamp <= last.Until {
-			if last.Lock == lock && slices.Equal(last.TWS, tws) {
-				last.Until = stamp + maxAge
+			if last.Lock == sample.Lock && slices.Equal(last.TWS, sample.TWS) && slices.Equal(last.TWSSelected, sample.TWSSelected) {
+				last.Until = sample.Until
 				return
 			}
 			if stamp == last.Since {
@@ -176,7 +190,7 @@ func recordRadarSample(track *flightTrack, stamp uint32, lock string, tws []stri
 			}
 		}
 	}
-	if lock != "" || len(tws) != 0 {
-		track.Radar = append(track.Radar, flightRadarSample{stamp, stamp + maxAge, lock, tws})
+	if sample.Lock != "" || len(sample.TWS) != 0 {
+		track.Radar = append(track.Radar, sample)
 	}
 }

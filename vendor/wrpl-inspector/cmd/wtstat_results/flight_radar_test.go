@@ -22,17 +22,19 @@ func TestRadarModeUsesPatternAndTransceiver(t *testing.T) {
 
 func TestRadarSamplesExpireAndChangeAtPacketTime(t *testing.T) {
 	track := &flightTrack{}
-	recordRadarSample(track, 100, "", []string{"target"})
-	recordRadarSample(track, 350, "", []string{"target"})
-	recordRadarSample(track, 600, "target", nil)
-	recordRadarSample(track, 850, "", nil)
-	recordRadarSample(track, 1100, "", []string{"target"})
-	recordRadarSample(track, 2100, "target", nil)
+	recordRadarSample(track, flightRadarSample{Since: 100, TWS: []string{"target"}})
+	recordRadarSample(track, flightRadarSample{Since: 225, TWS: []string{"target"}})
+	recordRadarSample(track, flightRadarSample{Since: 350, TWS: []string{"target"}, TWSSelected: []string{"target"}})
+	recordRadarSample(track, flightRadarSample{Since: 600, Lock: "target"})
+	recordRadarSample(track, flightRadarSample{Since: 850})
+	recordRadarSample(track, flightRadarSample{Since: 1100, TWS: []string{"target"}})
+	recordRadarSample(track, flightRadarSample{Since: 2100, Lock: "target"})
 	want := []flightRadarSample{
-		{100, 600, "", []string{"target"}},
-		{600, 850, "target", nil},
-		{1100, 1850, "", []string{"target"}},
-		{2100, 2850, "target", nil},
+		{Since: 100, Until: 350, TWS: []string{"target"}},
+		{Since: 350, Until: 600, TWS: []string{"target"}, TWSSelected: []string{"target"}},
+		{Since: 600, Until: 850, Lock: "target"},
+		{Since: 1100, Until: 1850, TWS: []string{"target"}},
+		{Since: 2100, Until: 2850, Lock: "target"},
 	}
 	if !reflect.DeepEqual(track.Radar, want) {
 		t.Fatalf("radar samples = %#v, want %#v", track.Radar, want)

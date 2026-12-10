@@ -254,22 +254,29 @@ def flight_replay_page(session: str):
     return FileResponse(ROOT / "static" / "flight_replay.html", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/flight-terrain.js")
+def flight_terrain_script():
+    return FileResponse(ROOT / "static" / "flight_terrain.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+
 @lru_cache(maxsize=1)
-def flight_map_bounds():
+def flight_map_catalog():
     try:
-        return json.loads((ROOT / "static" / "flight_map_bounds.json").read_text(encoding="utf-8"))["maps"]
-    except (OSError, ValueError, KeyError):
+        return json.loads((ROOT / "static" / "flight_map_bounds.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return {}
 
 
 def flight_map_asset(level):
-    if not re.fullmatch(r"[a-z0-9_]+", level) or level not in flight_map_bounds():
+    catalog = flight_map_catalog()
+    if not re.fullmatch(r"[a-z0-9_]+", level) or level not in catalog.get("maps", {}):
         raise HTTPException(404, "此地图没有已标定的底图。")
     local = REPLAY_MAP_IMAGES / f"{level}.webp"
     if local.is_file():
         return local
     bundled = ROOT / "vendor" / "WT-Plotter" / "resources" / "map_images" / f"{level}_map_thumb.png"
-    if bundled.is_file():
+    if level not in catalog.get("local_images_only", ()) and bundled.is_file():
         return bundled
     raise HTTPException(404, "未找到地图图片。")
 
@@ -277,8 +284,20 @@ def flight_map_asset(level):
 @app.get("/api/flight-map/{level}")
 def flight_map_metadata(level: str):
     asset = flight_map_asset(level)
-    return {"bounds": flight_map_bounds()[level], "image": f"/flight-map/{level}",
-            "detail": "high" if asset.suffix == ".webp" else "thumb"}
+    metadata = {"bounds": flight_map_catalog()["maps"][level], "image": f"/flight-map/{level}",
+                "detail": "high" if asset.suffix == ".webp" else "thumb"}
+    if (REPLAY_MAP_IMAGES / f"{level}.wth").is_file():
+        metadata["heightmap"] = f"/flight-map/{level}/heightmap"
+    return metadata
+
+
+@app.get("/flight-map/{level}/heightmap")
+def flight_map_heightmap(level: str):
+    flight_map_asset(level)
+    asset = REPLAY_MAP_IMAGES / f"{level}.wth"
+    if not asset.is_file():
+        raise HTTPException(404, "此地图没有可用的地形高度。")
+    return FileResponse(asset, media_type="application/octet-stream", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/flight-map/{level}")

@@ -56,7 +56,7 @@ func DeserializeIdFieldSerializer32(from *danet.BitReader, fieldReader func(fiel
 			uVar3++
 		}
 		fields = fields & ^(1 << (uVar3 & 0x1f))
-		err = fieldReader(uVar3, serializer.Sizes[uVar3])
+		err = fieldReader(uVar3, serializer.Sizes[index])
 		if err != nil {
 			if errors.Is(err, ErrSkipField) {
 				serializer.SkipReadingField(index, from)
