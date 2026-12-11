@@ -1,6 +1,7 @@
 """Export WTStat terrain grids from local Dagor level files."""
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 import json
 import math
@@ -10,10 +11,10 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 try:
-    from .flight_landmesh import LandMesh
+    from .flight_landmesh import LandMesh, fill_mesh_edges
     from .flight_map_texture import export_map_texture
 except ImportError:
-    from flight_landmesh import LandMesh
+    from flight_landmesh import LandMesh, fill_mesh_edges
     from flight_map_texture import export_map_texture
 
 
@@ -135,17 +136,34 @@ def decode_heightmap(data, ooz):
     return Heightmap(width, height, x0, z0, cell, base, scale, side, info, deltas)
 
 
-def export_grid(heightmap, destination, step):
-    if step < 1 or heightmap.width % step or heightmap.height % step:
+def hm2_window(heightmap, bounds):
+    offsets = tuple((edge - origin) / heightmap.cell for edge, origin in
+                    zip(bounds, (heightmap.x0, heightmap.z0, heightmap.x0, heightmap.z0)))
+    x0, z0, x1, z1 = (round(offset) for offset in offsets)
+    if (any(abs(a - b) * heightmap.cell > .01 for a, b in zip(offsets, (x0, z0, x1, z1)))
+            or not (0 <= x0 < x1 <= heightmap.width and 0 <= z0 < z1 <= heightmap.height)):
+        return None
+    return x0, z0, x1, z1
+
+
+def export_grid(heightmap, destination, step, bounds=None):
+    if bounds is None:
+        bounds = (heightmap.x0, heightmap.z0, heightmap.x0 + heightmap.width * heightmap.cell,
+                  heightmap.z0 + heightmap.height * heightmap.cell)
+    window = hm2_window(heightmap, bounds)
+    if window is None:
+        raise ValueError("map extent is not aligned to native HM2 samples")
+    x0, z0, x1, z1 = window
+    if step < 1 or (x1 - x0) % step or (z1 - z0) % step:
         raise ValueError("sampling step must divide both native grid dimensions")
-    width, height = heightmap.width // step + 1, heightmap.height // step + 1
+    width, height = (x1 - x0) // step + 1, (z1 - z0) // step + 1
     if not 2 <= width <= 1025 or not 2 <= height <= 1025:
         raise ValueError("exported grid must be between 2 and 1025 samples on each axis")
-    data = bytearray(struct.pack("<4sII5f", b"WTH1", width, height, heightmap.x0, heightmap.z0,
+    data = bytearray(struct.pack("<4sII5f", b"WTH1", width, height, bounds[0], bounds[1],
                                  heightmap.cell * step, heightmap.base, heightmap.scale))
     # The inclusive final row and column extend the final native height to the map edge.
-    for row in range(height):
-        data.extend(struct.pack(f"<{width}H", *(heightmap.quantized(x * step, row * step) for x in range(width))))
+    for row in range(z0, z1 + 1, step):
+        data.extend(struct.pack(f"<{width}H", *(heightmap.quantized(x, row) for x in range(x0, x1 + 1, step))))
     write_grid(destination, data)
     return width, height
 
@@ -164,9 +182,13 @@ def prepare_terrain(level, bounds, ooz, native_step):
     if hm2:
         try:
             source = decode_heightmap(hm2, ooz)
-            extent = (source.x0, source.z0, source.x0 + source.width * source.cell, source.z0 + source.height * source.cell)
-            if math.dist(bounds, extent) < .01:
-                return "HM2", source, native_step
+            if window := hm2_window(source, bounds):
+                width, height = window[2] - window[0], window[3] - window[1]
+                min_step = math.ceil(max(width, height) / 1024)
+                steps = [step for step in range(min_step, math.gcd(width, height) + 1)
+                         if width % step == 0 and height % step == 0]
+                if steps:
+                    return "HM2", source, min(steps, key=lambda step: abs(step - native_step))
         except (ValueError, struct.error, subprocess.CalledProcessError):
             if level_block(data, b"lmap") is None:
                 raise
@@ -180,68 +202,188 @@ def prepare_terrain(level, bounds, ooz, native_step):
     return "LandMesh", source, None
 
 
-def export_landmesh(mesh, bounds, destination):
+def terrain_grid(bounds):
     span_x, span_z = bounds[2] - bounds[0], bounds[3] - bounds[1]
-    spacing = max(span_x, span_z) / 512
-    intervals = [round(side / spacing) for side in (span_x, span_z)]
-    if any(abs(side - spacing * count) > .01 for side, count in zip((span_x, span_z), intervals)):
-        raise ValueError("map extent does not fit a square terrain sample")
-    width, height = (count + 1 for count in intervals)
-    heights = mesh.raster(bounds, width, height, spacing)
+    longest = max(span_x, span_z)
+    columns = max(1, round(512 * span_x / longest))
+    rows = max(1, round(512 * span_z / longest))
+    return columns + 1, rows + 1, span_x / columns, span_z / rows
+
+
+def export_heights(heights, bounds, width, height, step_x, step_z, destination):
     base, high = min(heights), max(heights)
     scale = max(high - base, .001)
     values = [round((y - base) * 65535 / scale) for y in heights]
-    header = struct.pack("<4sII5f", b"WTH1", width, height, bounds[0], bounds[1], spacing, base, scale)
+    magic = b"WTH1" if step_x == step_z else b"WTH2"
+    header = struct.pack("<4sII5f", magic, width, height, bounds[0], bounds[1], step_x, base, scale)
+    if magic == b"WTH2":
+        header += struct.pack("<f", step_z)
     write_grid(destination, header + struct.pack(f"<{width * height}H", *values))
     return width, height
 
 
-if __name__ == "__main__":
+def export_landmesh(mesh, bounds, destination):
+    width, height, step_x, step_z = terrain_grid(bounds)
+    heights = mesh.raster(bounds, width, height, step_x, step_z)
+    return export_heights(heights, bounds, width, height, step_x, step_z, destination)
+
+
+def raster_axis(start, count, spacing, origin, cell, samples):
+    for index in range(count):
+        coordinate = min(samples - 1, max(0, (start + index * spacing - origin) / cell))
+        lower = int(coordinate)
+        yield lower, min(lower + 1, samples - 1), coordinate - lower
+
+
+def export_raster(unpack, level, bounds, destination, method):
+    from PIL import Image
+
+    width, height, step_x, step_z = terrain_grid(bounds)
+    with TemporaryDirectory(prefix="wtstat-raster-") as scratch:
+        raster = Path(scratch) / "height.png"
+        process = subprocess.run([str(unpack), "level", str(level.resolve()), "--terrain", method,
+                                  "--heightmap", str(raster)], capture_output=True, text=True,
+                                 errors="replace", timeout=150)
+        if process.returncode:
+            detail = next((line for line in reversed(process.stderr.splitlines()) if line.strip()), "")
+            raise ValueError(detail or f"wt-unpack exit code {process.returncode}")
+        metadata = json.loads(raster.with_suffix(".json").read_text(encoding="utf-8"))
+        origin_x, origin_z = metadata["origin_x"], metadata["origin_z"]
+        cell = metadata["cell_size"]
+        base, high = metadata["height_min"], metadata["height_max"]
+        coverage = metadata["covered_fraction"]
+        if not (all(math.isfinite(value) for value in (origin_x, origin_z, cell, base, high, coverage))
+                and cell > 0 and high > base and 0 < coverage <= 1):
+            raise ValueError("invalid height raster metadata")
+        with Image.open(raster) as source:
+            sw, sh = source.size
+            if (source.mode not in ("I", "I;16") or (sw, sh) != (metadata["width"], metadata["height"])):
+                raise ValueError("unexpected height raster format")
+            if not (origin_x - .01 <= bounds[0] < bounds[2] <= origin_x + sw * cell + .01
+                    and origin_z - .01 <= bounds[1] < bounds[3] <= origin_z + sh * cell + .01):
+                raise ValueError("registered map extends beyond the height raster")
+            pixels = source.load()
+            xs = list(raster_axis(bounds[0], width, step_x, origin_x, cell, sw))
+            heights = []
+            for top, bottom, v in raster_axis(bounds[1], height, step_z, origin_z, cell, sh):
+                for left, right, u in xs:
+                    samples = ((pixels[left, top], (1 - u) * (1 - v)), (pixels[right, top], u * (1 - v)),
+                               (pixels[left, bottom], (1 - u) * v), (pixels[right, bottom], u * v))
+                    if coverage < 1:
+                        # The exporter uses zero for holes as well as at the global minimum.
+                        samples = tuple((value, weight) for value, weight in samples if value)
+                    weight = sum(weight for _, weight in samples)
+                    value = sum(value * weight for value, weight in samples) / weight if weight else -math.inf
+                    heights.append(base + value * (high - base) / 65535)
+    if coverage < 1:
+        fill_mesh_edges(heights, width, height)
+    return export_heights(heights, bounds, width, height, step_x, step_z, destination)
+
+
+def export_level(task):
+    level, name, bounds, asset, reference, cache, ooz, unpack, step, images_only, missing_only, refresh_images = task
+    destination = cache / f"{name}.wth"
+    image = destination.with_suffix(".webp")
+    messages = []
+    if refresh_images or not image.is_file():
+        try:
+            with TemporaryDirectory(dir=cache) as tmp:
+                scratch = Path(tmp)
+                temporary = scratch / image.name
+                width, height = export_map_texture(
+                    level.resolve().parent.parent, asset, temporary,
+                    lambda payload, size: decompress_oodle(ooz, payload, size, scratch), reference,
+                )
+                temporary.replace(image)
+                messages.append(f"{name}: map image {width}x{height}")
+        except ImportError:
+            messages.append(f"{name}: install Pillow to export the matching map image")
+        except (ValueError, OSError, struct.error, subprocess.CalledProcessError) as error:
+            reason = f"Oodle exit code {error.returncode}" if isinstance(error, subprocess.CalledProcessError) else error
+            messages.append(f"{name}: map image unavailable ({reason})")
+    if not images_only and (not missing_only or not destination.is_file()):
+        try:
+            method, source, native_step = prepare_terrain(level, bounds, ooz, step)
+            if method == "HM2":
+                columns, rows = export_grid(source, destination, native_step, bounds)
+            else:
+                columns, rows = export_landmesh(source, bounds, destination)
+            messages.append(f"{name}: {method}, {columns}x{rows}")
+        except (ValueError, OSError, struct.error, subprocess.CalledProcessError) as error:
+            reason = f"Oodle exit code {error.returncode}" if isinstance(error, subprocess.CalledProcessError) else error
+            if unpack:
+                methods = [("landmesh", "LandMesh ray tracer"), ("hm2", "wt-unpack HM2")]
+                if name.endswith("_tankmap"):
+                    methods.reverse()
+                for method, label in methods:
+                    try:
+                        columns, rows = export_raster(unpack, level, bounds, destination, method)
+                        messages.append(f"{name}: {label}, {columns}x{rows}")
+                        return messages
+                    except (ImportError, KeyError, ValueError, OSError, subprocess.TimeoutExpired) as raster_error:
+                        reason = f"{reason}; {raster_error}"
+            messages.append(f"{name}: height unavailable ({reason})")
+    return messages
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("level", type=Path, help="a level file or the local War Thunder levels directory")
     parser.add_argument("--ooz", required=True, type=Path, help="path to the ooz decoder executable")
+    parser.add_argument("--wt-unpack", type=Path, help="optional wt-unpack executable for LandMesh ray tracers")
     parser.add_argument("--step", type=int, default=8, help="number of native samples per exported interval")
-    parser.add_argument("--include", nargs="*", default=[], help="additional registered level names in directory mode")
+    parser.add_argument("--images-only", action="store_true", help="cache calibrated map images without exporting heights")
+    parser.add_argument("--all-levels", action="store_true", help="include every registered level in directory mode")
+    parser.add_argument("--missing-only", action="store_true", help="keep existing height grids")
+    parser.add_argument("--refresh-images", action="store_true", help="read cached map images again from the installation")
+    parser.add_argument("--jobs", type=int, default=1, help="number of parallel level exports")
+    parser.add_argument("--include", nargs="*", default=[],
+                        help="additional registered levels, or a level filter with --images-only or --all-levels")
     args = parser.parse_args()
+    if args.jobs < 1 or args.step < 1:
+        parser.error("--jobs and --step must be positive")
     root = Path(__file__).resolve().parents[1]
     catalog = json.loads((root / "static" / "flight_map_bounds.json").read_text(encoding="utf-8"))
     bounds = catalog["maps"]
+    overrides = catalog.get("asset_overrides", {})
+    local_images_only = set(catalog.get("local_images_only", ()))
     cache = root / "cache" / "flight_maps"
+    cache.mkdir(parents=True, exist_ok=True)
+    thumbnails = root / "vendor" / "WT-Plotter" / "resources" / "map_images"
     ooz = args.ooz.resolve()
+    unpack = args.wt_unpack.resolve() if args.wt_unpack else None
     paths = [args.level]
     if args.level.is_dir():
-        paths = sorted(path for path in args.level.glob("*.bin") if path.stem in bounds and
-                       (not path.stem.startswith(("avg_", "avn_")) or path.stem in args.include))
+        registered = (path for path in args.level.glob("*.bin")
+                      if path.stem in bounds or f"{path.stem}_tankmap" in bounds)
+        if args.images_only or args.all_levels:
+            paths = sorted(path for path in registered if not args.include or path.stem in args.include)
+        else:
+            paths = sorted(path for path in registered if not path.stem.startswith(("avg_", "avn_"))
+                           or path.stem in args.include)
     maps = [(level, name) for level in paths for name in (level.stem, f"{level.stem}_tankmap") if name in bounds]
     if not maps:
         print(f"{args.level.name}: no calibrated map bounds")
+    tasks = []
     for level, name in maps:
-        destination = cache / f"{name}.wth"
-        image = destination.with_suffix(".webp")
-        if name in catalog.get("local_images_only", ()) and not image.is_file():
-            try:
-                cache.mkdir(parents=True, exist_ok=True)
-                with TemporaryDirectory(dir=cache) as tmp:
-                    scratch = Path(tmp)
-                    temporary = scratch / image.name
-                    asset = name if name.endswith("_tankmap") else f"{name}_map"
-                    export_map_texture(level.resolve().parent.parent, asset, temporary,
-                                       lambda payload, size: decompress_oodle(ooz, payload, size, scratch))
-                    temporary.replace(image)
-            except ImportError:
-                print(f"{name}: install Pillow to export the matching map image")
-            except (ValueError, OSError, struct.error, subprocess.CalledProcessError) as error:
-                reason = f"Oodle exit code {error.returncode}" if isinstance(error, subprocess.CalledProcessError) else error
-                print(f"{name}: map image unavailable ({reason})")
-        try:
-            method, source, native_step = prepare_terrain(level, bounds[name], ooz, args.step)
-            if method == "HM2":
-                columns, rows = export_grid(source, destination, native_step)
-            else:
-                columns, rows = export_landmesh(source, bounds[name], destination)
-            print(f"{name}: {method}, {columns}x{rows}")
-        except (ValueError, OSError, struct.error, subprocess.CalledProcessError) as error:
-            if len(maps) == 1:
-                raise
-            reason = f"Oodle exit code {error.returncode}" if isinstance(error, subprocess.CalledProcessError) else error
-            print(f"{name}: {reason}")
+        default_asset = name if name.endswith("_tankmap") else f"{name}_map"
+        reference = thumbnails / f"{default_asset}_thumb.png"
+        if name in local_images_only or not reference.is_file():
+            reference = None
+        tasks.append((level, name, bounds[name], overrides.get(name, default_asset), reference, cache, ooz, unpack, args.step,
+                      args.images_only, args.missing_only, args.refresh_images))
+
+    def print_reports(reports):
+        for messages in reports:
+            for message in messages:
+                print(message, flush=True)
+
+    if args.jobs > 1 and len(tasks) > 1:
+        with ProcessPoolExecutor(max_workers=args.jobs) as workers:
+            print_reports(workers.map(export_level, tasks))
+    else:
+        print_reports(map(export_level, tasks))
+
+
+if __name__ == "__main__":
+    main()

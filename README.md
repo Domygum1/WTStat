@@ -48,23 +48,31 @@
 
 空战中，选中有视角记录的玩家后，点「跟随视角」可进入透视跟拍。镜头使用回放中的相对位置和旋转，遇到缺少可用位置的片段时使用模拟跟拍并显示提示。滚轮和「±」调整视野，手动旋转会切回位置跟随。此模式的通用飞机模型按米绘制，已收录型号使用 `data/aircraft_dimensions.json` 中的官方 Wiki 机长和翼展，其他型号使用通用尺寸。镜头视野角为近似值。
 
+空战历史权重 13.7 及以上的载机可在「跟随视角」中使用本地机模。将有权使用的低面数 OBJ 放入 `cache/aircraft_models/<载机内部代码>.obj`。OBJ 使用米为单位，以机身中心为原点，`+X` 向机头，`+Y` 向上，`Z` 为翼展方向。建议导出三角面，最多 4,000 个三角面。机模使用回放的队伍和高亮颜色。文件缺失或无法读取时会显示通用机模，新增文件后刷新回放即可。
+
+运行 `python -m scripts.audit_aircraft_models "C:\Games\WarThunder"` 可以核对这一批载机在本机游戏安装里的模型资源名称。结果写入 `cache/aircraft_models/audit.csv`，扫描只读资源包索引。`cache/` 已从 Git 排除。
+
 点一下 3D 画面后，按住 W／S 可沿视线推近或拉远，A／D 横移，Shift 上升，Ctrl 下降。手动移动会退出跟随，暂停播放时也可移动。摄像机最低停在当前位置地表上方 2 米。拖动鼠标或按方向键可以旋转视角，俯仰可越过地平线。
 
 播放时优先使用本地服务器回放，按需获取缺失的分段。页面显示有轨迹的玩家人数，断开的坐标段会保留间隔。
 
 地形底图按关卡定义的 `mapCoord0` / `mapCoord1` 四至绘制，左上对应最小 X、最大 Z，轨迹和标记使用同一世界坐标投影。地图目录见 `static/flight_map_bounds.json`。本地 `cache/flight_maps/` 中有对应高清图时优先显示，否则使用 WT-Plotter 随附且已校验取景范围的地图。机场跑道端点和轰炸区、占领区、补给区、离场区的位置来自该场回放，地图层可以单独开关。
 
-3D 按地图加载本机提取的高度网格，优先使用覆盖整张底图的 HM2 高度数据，也可使用 LandMesh 地表三角网重建。跑道使用回放里的端点高程，战区沿地表绘制。缺少可用地形、地形与底图或回放坐标不一致、或 WebGL 2 不可用时会显示平面底图。使用本机 Oodle 解码器 `ooz` 可以批量生成 `cache/flight_maps/` 内的地形缓存。
+3D 按地图加载本机提取的高度网格，优先使用覆盖底图范围的 HM2 高度数据，也可使用 LandMesh 地表三角网和射线查询网格重建。跑道使用回放里的端点高程，战区沿地表绘制。缺少可用地形、地形与底图或回放坐标不一致、或 WebGL 2 不可用时会显示平面底图。以下命令使用本机 Oodle 解码器 `ooz` 和可选的 `wt-unpack`（0.5.1 或更新版本）批量生成 `cache/flight_maps/` 内缺少的地形缓存。
 
 ```powershell
-.venv\Scripts\python.exe scripts\extract_flight_terrain.py "C:\Games\WarThunder\levels" --ooz "C:\path\to\ooz.exe" --include avg_northern_india
+.venv\Scripts\python.exe scripts\extract_flight_terrain.py "C:\Games\WarThunder\levels" --ooz "C:\path\to\ooz.exe" --wt-unpack "C:\path\to\wt-unpack.exe" --all-levels --missing-only --jobs 4
 ```
 
 也可传入单个 `.bin` 关卡文件。地图目录中标记为 `local_images_only` 的地图需要游戏安装包里的配套底图，提取程序会在安装 Pillow 后同时生成这些底图缓存。
 
+只生成底图时可加 `--images-only`，目录模式会检查已标定的地图，`--include avg_northern_india` 可限定为 Pradesh。要重新导出已有底图，可加 `--refresh-images`。程序优先读取本机游戏的高清资源，并核对图片与已标定缩略图的方向和取景范围。陆战使用独立的战术底图及高度网格。
+
 雷达弹用黄色圆点，红外弹用橙色菱形，其他已识别的光学制导弹体用紫色三角形。点选弹体可查看型号、发射玩家、载机、速度、已记录的三维航程，以及估算的马赫数和横向过载。可用的导引头记录会显示雷达搜索、TRK、状态切换或失锁计时。开启「TRK 锁定线」后，导引头目标坐标能唯一匹配到玩家时会画出虚线。型号解析使用本机游戏的 `aces.vromfs.bin`，安装目录默认 `C:\Games\WarThunder`，也可通过 `WTSTAT_GAME_DIR` 指定。
 
 选定玩家后，该玩家发射的弹体会加一圈高亮。机载雷达用绿色虚线显示 TWS 普通点迹，用常亮实线显示 TWS 选中目标，用闪烁实线显示单目标锁定。可显示所有玩家的雷达连线、只显示选定玩家发出的连线，或关闭连线。雷达模式也通过本机游戏配置解析。
+
+空战「跟随视角」另有独立开关的雷达仪表和 RWR 示意。雷达仪表读取回放记录的搜索、TWS 和 STT 模式及可关联到玩家的点迹，用回放中的载机相对坐标绘制方位和距离。RWR 示意以机头为基准，用蓝点显示把选中玩家列为 TWS 点迹的飞机，用琥珀色标记显示 STT 锁定来向。主动雷达导弹的导引头进入 TRK 并能匹配到选中玩家时，用红色三角显示导弹来向。回放中尚未验证到座舱 RWR 的告警状态。
 
 ## 陆战回放（试用）
 

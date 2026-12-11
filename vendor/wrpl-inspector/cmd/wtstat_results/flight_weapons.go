@@ -165,9 +165,9 @@ func (c *flightWeapons) loadout(aircraft string, raw []byte) map[uint32]string {
 	return loadout
 }
 
-func (c *flightWeapons) missile(launcher string) (model, kind string) {
+func (c *flightWeapons) missile(launcher string) (model, kind string, activeRadar bool) {
 	if launcher == "" {
-		return "", ""
+		return "", "", false
 	}
 	definition := c.block(launcher)
 	if contained, _ := definition["blk"].(string); definition["container"] == true && contained != "" {
@@ -183,8 +183,11 @@ func (c *flightWeapons) missile(launcher string) (model, kind string) {
 		}
 	case "radar":
 		kind = "radar"
+		guidance, _ := rocket["guidance"].(map[string]any)
+		seeker, _ := guidance["radarSeeker"].(map[string]any)
+		activeRadar = seeker["active"] == true
 	}
-	return model, kind
+	return model, kind, activeRadar
 }
 
 func flightBlocks(value any) []map[string]any {

@@ -41,17 +41,18 @@ type flightCameraPoint [8]int64
 type groundAimPoint [4]int64
 
 type flightTrack struct {
-	PlayerUID string              `json:"uid"`
-	Vehicle   string              `json:"vehicle"`
-	Ground    bool                `json:"ground,omitempty"`
-	Points    []flightPoint       `json:"points"`
-	Destroyed uint32              `json:"destroyed_ms,omitempty"`
-	Removed   uint32              `json:"removed_ms,omitempty"`
-	Radar     []flightRadarSample `json:"radar,omitempty"`
-	View      []flightViewPoint   `json:"view,omitempty"`
-	Camera    []flightCameraPoint `json:"camera,omitempty"`
-	Gun       []flightViewPoint   `json:"gun,omitempty"`
-	Aim       []groundAimPoint    `json:"aim,omitempty"`
+	PlayerUID  string                   `json:"uid"`
+	Vehicle    string                   `json:"vehicle"`
+	Ground     bool                     `json:"ground,omitempty"`
+	Points     []flightPoint            `json:"points"`
+	Destroyed  uint32                   `json:"destroyed_ms,omitempty"`
+	Removed    uint32                   `json:"removed_ms,omitempty"`
+	Radar      []flightRadarSample      `json:"radar,omitempty"`
+	RadarScope []flightRadarScopeSample `json:"radar_scope,omitempty"`
+	View       []flightViewPoint        `json:"view,omitempty"`
+	Camera     []flightCameraPoint      `json:"camera,omitempty"`
+	Gun        []flightViewPoint        `json:"gun,omitempty"`
+	Aim        []groundAimPoint         `json:"aim,omitempty"`
 }
 
 type flightPlayer struct {
@@ -199,6 +200,7 @@ func readFlightTracks(dir, hashes string) (*flightReplay, error) {
 				if kind != "" {
 					if info.Kind != "" && info.Kind != kind {
 						info.Model = ""
+						info.ActiveRadar = false
 					}
 					info.Kind = kind
 					break
@@ -420,10 +422,11 @@ type flightDeath struct {
 }
 
 type storeInfo struct {
-	Launcher string `json:"launcher_uid,omitempty"`
-	Aircraft string `json:"aircraft,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Kind     string `json:"kind,omitempty"`
+	Launcher    string `json:"launcher_uid,omitempty"`
+	Aircraft    string `json:"aircraft,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	ActiveRadar bool   `json:"active_radar,omitempty"`
 }
 
 type storeLaunch struct {
@@ -517,11 +520,15 @@ func (r *flightReader) readRocket(message *packetecs2.Message, stamp uint32) {
 				}
 				r.loadouts[owner] = loadout
 			}
-			info.Model, info.Kind = r.weapons.missile(loadout[rocket.WeaponRef])
+			info.Model, info.Kind, info.ActiveRadar = r.weapons.missile(loadout[rocket.WeaponRef])
 		}
 		if template := r.ecs.TemplateDefs[message.Template]; template != nil && strings.Contains(template.Name, "+arh_shell") {
 			if info.Kind != "" && info.Kind != "radar" {
 				info.Model = ""
+			}
+			// The template identifies an active seeker when the loadout is unknown.
+			if info.Model == "" {
+				info.ActiveRadar = true
 			}
 			info.Kind = "radar"
 		}

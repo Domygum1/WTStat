@@ -107,15 +107,19 @@ class LandMesh:
                     raise ValueError("LandMesh triangle references a different cell")
                 yield points[a - first], points[b - first], points[c - first]
 
-    def raster(self, extent, width, height, spacing):
+    def raster(self, extent, width, height, step_x, step_z):
         x0, z0, _, _ = extent
         data = array("f", [-math.inf]) * (width * height)
-        inverse = 1 / spacing
-        for cz in range(self.nz):
-            for cx in range(self.nx):
+        inverse_x, inverse_z = 1 / step_x, 1 / step_z
+        first_x = max(0, math.floor(extent[0] / self.cell) - self.ox - 1)
+        first_z = max(0, math.floor(extent[1] / self.cell) - self.oz - 1)
+        end_x = min(self.nx, math.floor(extent[2] / self.cell) - self.ox + 1)
+        end_z = min(self.nz, math.floor(extent[3] / self.cell) - self.oz + 1)
+        for cz in range(first_z, end_z):
+            for cx in range(first_x, end_x):
                 for a, b, c in self.triangles(cx, cz):
-                    ax, bx, cx_ = ((p[0] - x0) * inverse for p in (a, b, c))
-                    az, bz, cz_ = ((p[2] - z0) * inverse for p in (a, b, c))
+                    ax, bx, cx_ = ((p[0] - x0) * inverse_x for p in (a, b, c))
+                    az, bz, cz_ = ((p[2] - z0) * inverse_z for p in (a, b, c))
                     first_x = max(0, math.ceil(min(ax, bx, cx_) - 0.0001))
                     last_x = min(width - 1, math.floor(max(ax, bx, cx_) + 0.0001))
                     first_z = max(0, math.ceil(min(az, bz, cz_) - 0.0001))

@@ -19,6 +19,8 @@ import requests
 from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+from aircraft_models import MIN_AIRCRAFT_RB, load_aircraft_obj
+
 ROOT = Path(__file__).resolve().parent
 DB = ROOT / "data" / "wtstat.sqlite3"
 CONFIG = ROOT / "config.local.json"
@@ -26,6 +28,7 @@ REPLAYS = ROOT / "cache" / "replays"
 PARSER = ROOT / "bin" / "wtstat_results.exe"
 HASHES = ROOT / "vendor" / "wrpl-inspector" / "data" / "ecshashes.json"
 REPLAY_MAP_IMAGES = ROOT / "cache" / "flight_maps"
+REPLAY_AIRCRAFT_MODELS = ROOT / "cache" / "aircraft_models"
 FILES = "https://wt-game-replays.warthunder.com"
 MAX_REPLAY_PARTS = 256
 UA = "WTStat/1.0 (local personal replay viewer)"
@@ -257,6 +260,12 @@ def flight_replay_page(session: str):
 @app.get("/flight-terrain.js")
 def flight_terrain_script():
     return FileResponse(ROOT / "static" / "flight_terrain.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/flight-instruments.js")
+def flight_instruments_script():
+    return FileResponse(ROOT / "static" / "flight_instruments.js", media_type="text/javascript",
                         headers={"Cache-Control": "no-cache"})
 
 
@@ -1360,6 +1369,28 @@ def aircraft_dimensions():
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+def supports_local_aircraft_model(code):
+    if not code or not re.fullmatch(r"[a-z0-9_-]{1,80}", code):
+        return False
+    info = wiki_catalog().get(code, {})
+    return info.get("category") == "aviation" and (info.get("br_rb") or 0) >= MIN_AIRCRAFT_RB
+
+
+@app.get("/api/flight-aircraft-model/{code}")
+def flight_aircraft_model(code: str):
+    if not supports_local_aircraft_model(code):
+        raise HTTPException(404, "无可用的本地飞机模型。")
+    folder = REPLAY_AIRCRAFT_MODELS.resolve()
+    try:
+        path = (folder / f"{code}.obj").resolve()
+        if path.parent != folder or not path.is_file():
+            raise HTTPException(404, "无可用的本地飞机模型。")
+        mesh = load_aircraft_obj(path)
+    except (OSError, ValueError) as error:
+        raise HTTPException(422, "本地飞机模型无法读取。") from error
+    return JSONResponse(mesh, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/replay/{session}/flight-tracks")
 def flight_tracks(session: str):
     sid = normalize_sid(session)
@@ -1402,6 +1433,8 @@ def flight_tracks(session: str):
         for track in playback.get("aircraft", ()):
             if size := dimensions.get(track.get("vehicle")):
                 track["dimensions_m"] = size
+            if supports_local_aircraft_model(track.get("vehicle")):
+                track["local_model"] = True
     names = missile_names()
     for store in playback.get("store_info", ()):
         if matched := names.get(store.get("model")):

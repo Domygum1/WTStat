@@ -1,35 +1,40 @@
 'use strict';
 
-// WTH1 stores a regular X/Z grid of little-endian uint16 heights.
+// WTH1 stores an X/Z grid of little-endian uint16 heights. WTH2 adds the Z step.
 const flightTerrain = {
   parse(buffer, bounds) {
     if (buffer.byteLength < 32) throw Error('Incomplete terrain header');
     const view = new DataView(buffer);
-    if (view.getUint32(0, true) !== 0x31485457) throw Error('Unknown terrain format');
+    const magic = view.getUint32(0, true);
+    if (magic !== 0x31485457 && magic !== 0x32485457) throw Error('Unknown terrain format');
+    const headerSize = magic === 0x32485457 ? 36 : 32;
+    if (buffer.byteLength < headerSize) throw Error('Incomplete terrain header');
     const width = view.getUint32(4, true), height = view.getUint32(8, true);
     const x0 = view.getFloat32(12, true), z0 = view.getFloat32(16, true);
     const cell = view.getFloat32(20, true), base = view.getFloat32(24, true), range = view.getFloat32(28, true);
-    if (width < 2 || height < 2 || width > 1025 || height > 1025 || buffer.byteLength !== 32 + 2 * width * height ||
-        ![x0, z0, cell, base, range].every(Number.isFinite) || cell <= 0 || range <= 0) {
+    const cellZ = headerSize === 36 ? view.getFloat32(32, true) : cell;
+    if (width < 2 || height < 2 || width > 1025 || height > 1025 || buffer.byteLength !== headerSize + 2 * width * height ||
+        ![x0, z0, cell, cellZ, base, range].every(Number.isFinite) || cell <= 0 || cellZ <= 0 || range <= 0) {
       throw Error('Invalid terrain dimensions');
     }
-    const extent = [x0, z0, x0 + (width - 1) * cell, z0 + (height - 1) * cell];
+    const extent = [x0, z0, x0 + (width - 1) * cell, z0 + (height - 1) * cellZ];
     if (extent.some((edge, i) => Math.abs(edge - bounds[i]) > 0.01)) {
       throw Error('Terrain extent does not match the map');
     }
     const heights = new Float32Array(width * height);
     let lowest = Infinity, highest = -Infinity;
     for (let i = 0; i < heights.length; i++) {
-      const y = base + view.getUint16(32 + 2 * i, true) * range / 65535;
+      const y = base + view.getUint16(headerSize + 2 * i, true) * range / 65535;
       heights[i] = y;
       lowest = Math.min(lowest, y);
       highest = Math.max(highest, y);
     }
     return {
-      width, height, x0, z0, cell, heights, lowest, highest,
+      width, height, x0, z0, cell, cellZ, heights, lowest, highest,
       heightAt(x, z) {
-        const column = (x - x0) / cell, row = (z - z0) / cell;
-        if (column < 0 || row < 0 || column > width - 1 || row > height - 1) return null;
+        if (x < bounds[0] || z < bounds[1] || x > bounds[2] || z > bounds[3]) return null;
+        const column = Math.max(0, Math.min(width - 1, (x - x0) / cell));
+        const row = Math.max(0, Math.min(height - 1, (z - z0) / cellZ));
         const ix = Math.min(Math.floor(column), width - 2), iz = Math.min(Math.floor(row), height - 2);
         const u = column - ix, v = row - iz;
         const i = iz * width + ix;
@@ -107,10 +112,10 @@ const flightTerrain = {
     const uniforms = Object.fromEntries(['focus', 'rightAxis', 'upAxis', 'awayAxis', 'viewScale', 'perspectiveNear', 'mapBounds', 'mapImage']
       .map(name => [name, gl.getUniformLocation(program, name)]));
     const [minX, minZ, maxX, maxZ] = map.bounds;
-    const {width, height, x0, z0, cell, heights} = grid ?? {
+    const {width, height, x0, z0, cell, cellZ, heights} = grid ?? {
       width: 2, height: 2, x0: minX, z0: minZ, heights: new Float32Array(4),
     };
-    const stepX = cell ?? maxX - minX, stepZ = cell ?? maxZ - minZ;
+    const stepX = cell ?? maxX - minX, stepZ = cellZ ?? maxZ - minZ;
     const vertices = new Float32Array(width * height * 6);
     const indices = new Uint32Array((width - 1) * (height - 1) * 6);
     let offset = 0;
@@ -142,12 +147,27 @@ const flightTerrain = {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, map.image);
+    let texture = map.image;
+    const textureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    const imageSize = Math.max(texture.naturalWidth, texture.naturalHeight);
+    if (imageSize > textureSize) {
+      const scale = textureSize / imageSize;
+      texture = document.createElement('canvas');
+      texture.width = Math.round(map.image.naturalWidth * scale);
+      texture.height = Math.round(map.image.naturalHeight * scale);
+      texture.getContext('2d').drawImage(map.image, 0, 0, texture.width, texture.height);
+    }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, texture);
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const anisotropy = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (anisotropy) {
+      const supported = gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+      gl.texParameterf(gl.TEXTURE_2D, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, supported));
+    }
     gl.uniform1i(uniforms.mapImage, 0);
     gl.uniform4fv(uniforms.mapBounds, map.bounds);
     gl.enable(gl.DEPTH_TEST);

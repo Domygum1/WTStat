@@ -15,12 +15,34 @@ type flightRadarSample struct {
 	TWSSelected []string `json:"tws_selected,omitempty"`
 }
 
+type flightRadarScopeSample struct {
+	Since    uint32   `json:"since_ms"`
+	Until    uint32   `json:"until_ms"`
+	Mode     string   `json:"mode"`
+	Contacts []string `json:"contacts,omitempty"`
+}
+
 type flightRadarMode uint8
 
 const (
-	radarSingleTarget   flightRadarMode = 1
-	radarTrackWhileScan flightRadarMode = 2
+	radarSearch flightRadarMode = iota + 1
+	radarTrackWhileScan
+	radarSingleTarget
+	maxRadarSampleAge = 750
 )
+
+func radarModeName(mode flightRadarMode) string {
+	switch mode {
+	case radarSearch:
+		return "search"
+	case radarTrackWhileScan:
+		return "tws"
+	case radarSingleTarget:
+		return "stt"
+	default:
+		return ""
+	}
+}
 
 type flightRadarSensor struct {
 	radarTransceivers []bool
@@ -92,6 +114,8 @@ func (c *flightRadarCatalog) sensorDefinition(file string) *flightRadarSensor {
 			sensor.patterns[i] = radarSingleTarget
 		case block["tws"] == true:
 			sensor.patterns[i] = radarTrackWhileScan
+		case block["type"] == "pyramide" || block["type"] == "cone" || block["type"] == "cylinder":
+			sensor.patterns[i] = radarSearch
 		}
 	}
 	c.sensors[file] = sensor
@@ -103,11 +127,18 @@ func (r *flightReader) readAircraftRadar(track *flightTrack, stamp uint32, data 
 	var sttContacts, twsContacts []uint32
 	var tws []string
 	hasSTT, hasTWS := false, false
+	var scopeMode flightRadarMode
+	var scopeContacts []uint32
 	for _, sensor := range data.SensorsData {
 		if !sensor.FirstBool || sensor.Data1 == nil || !sensor.Data1.Unk0 || sensor.SensorType>>4 != 1 {
 			continue
 		}
-		switch sensors[sensor.SensorType&15].mode(sensor.Data1.Unk1) {
+		mode := sensors[sensor.SensorType&15].mode(sensor.Data1.Unk1)
+		// Prefer the radar in the most specific mode if multiple are active.
+		if mode > scopeMode {
+			scopeMode, scopeContacts = mode, sensor.Unk2
+		}
+		switch mode {
 		case radarSingleTarget:
 			hasSTT = true
 			sttContacts = append(sttContacts, sensor.Unk2...)
@@ -152,6 +183,16 @@ func (r *flightReader) readAircraftRadar(track *flightTrack, stamp uint32, data 
 		sample.Lock = locks[0]
 	}
 	recordRadarSample(track, sample)
+	var scope flightRadarScopeSample
+	scope.Since, scope.Mode = stamp, radarModeName(scopeMode)
+	for _, contact := range scopeContacts {
+		if uid := r.radarTarget(track, contact, stamp); uid != "" {
+			scope.Contacts = append(scope.Contacts, uid)
+		}
+	}
+	slices.Sort(scope.Contacts)
+	scope.Contacts = slices.Compact(scope.Contacts)
+	recordRadarScope(track, scope)
 }
 
 func (r *flightReader) radarTarget(source *flightTrack, contact uint32, stamp uint32) string {
@@ -170,9 +211,8 @@ func (r *flightReader) radarTarget(source *flightTrack, contact uint32, stamp ui
 func recordRadarSample(track *flightTrack, sample flightRadarSample) {
 	// Aircraft sync normally arrives every 250 ms. A gap must not keep a
 	// stale lock displayed indefinitely when the next state is missing.
-	const maxAge = 750
 	stamp := sample.Since
-	sample.Until = stamp + maxAge
+	sample.Until = stamp + maxRadarSampleAge
 	if len(track.Radar) != 0 {
 		last := &track.Radar[len(track.Radar)-1]
 		if stamp < last.Since {
@@ -192,5 +232,29 @@ func recordRadarSample(track *flightTrack, sample flightRadarSample) {
 	}
 	if sample.Lock != "" || len(sample.TWS) != 0 {
 		track.Radar = append(track.Radar, sample)
+	}
+}
+
+func recordRadarScope(track *flightTrack, sample flightRadarScopeSample) {
+	if n := len(track.RadarScope); n > 0 {
+		last := &track.RadarScope[n-1]
+		if sample.Since < last.Since {
+			return
+		}
+		if sample.Since <= last.Until {
+			if last.Mode == sample.Mode && slices.Equal(last.Contacts, sample.Contacts) {
+				last.Until = sample.Since + maxRadarSampleAge
+				return
+			}
+			if sample.Since == last.Since {
+				track.RadarScope = track.RadarScope[:n-1]
+			} else {
+				last.Until = sample.Since
+			}
+		}
+	}
+	if sample.Mode != "" {
+		sample.Until = sample.Since + maxRadarSampleAge
+		track.RadarScope = append(track.RadarScope, sample)
 	}
 }

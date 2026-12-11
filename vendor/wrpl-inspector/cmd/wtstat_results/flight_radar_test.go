@@ -40,3 +40,23 @@ func TestRadarSamplesExpireAndChangeAtPacketTime(t *testing.T) {
 		t.Fatalf("radar samples = %#v, want %#v", track.Radar, want)
 	}
 }
+
+func TestRadarScopeKeepsSearchAndExpiresAcrossGaps(t *testing.T) {
+	track := &flightTrack{}
+	recordRadarScope(track, flightRadarScopeSample{Since: 100, Mode: "search"})
+	recordRadarScope(track, flightRadarScopeSample{Since: 350, Mode: "search"})
+	recordRadarScope(track, flightRadarScopeSample{Since: 600, Mode: "search", Contacts: []string{"target"}})
+	recordRadarScope(track, flightRadarScopeSample{Since: 850, Mode: "tws", Contacts: []string{"target"}})
+	recordRadarScope(track, flightRadarScopeSample{Since: 850, Mode: "stt"})
+	recordRadarScope(track, flightRadarScopeSample{Since: 1800, Mode: "search"})
+	recordRadarScope(track, flightRadarScopeSample{Since: 2000})
+	want := []flightRadarScopeSample{
+		{Since: 100, Until: 600, Mode: "search"},
+		{Since: 600, Until: 850, Mode: "search", Contacts: []string{"target"}},
+		{Since: 850, Until: 1600, Mode: "stt"},
+		{Since: 1800, Until: 2000, Mode: "search"},
+	}
+	if !reflect.DeepEqual(track.RadarScope, want) {
+		t.Fatalf("radar scope samples = %#v, want %#v", track.RadarScope, want)
+	}
+}

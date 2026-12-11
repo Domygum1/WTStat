@@ -46,6 +46,17 @@
     .plot canvas:focus-visible{outline:2px solid #eacc8b;outline-offset:-2px}
     .plot .terrain-layer{position:absolute;inset:0;pointer-events:none}
     .plot.pilot-camera{background:linear-gradient(#1a3954,#507084)}
+    .pilot-instruments{position:absolute;inset:auto 12px 42px;display:flex;align-items:end;justify-content:space-between;gap:12px;pointer-events:none}
+    .pilot-instrument{width:min(37%,204px);padding:8px;background:#101d2aeb;border:1px solid #708798;border-radius:8px;color:#c8dbe9;box-shadow:0 3px 12px #07111c48}
+    .pilot-instrument.rwr{width:min(33%,164px);margin-left:auto;border-color:#8c7961}
+    .pilot-instrument header{display:flex;justify-content:space-between;align-items:center;gap:4px;margin-bottom:4px;font-size:11px;white-space:nowrap}
+    .pilot-instrument header span{font-variant-numeric:tabular-nums;color:#a2d4e3}
+    .pilot-instrument.rwr header span{color:#e9bd84}
+    .pilot-instrument.rwr header span[data-threat="missile"]{color:#ffa5a2}
+    .pilot-instrument.rwr header span[data-threat="scan"]{color:#a2d4e3}
+    .plot .pilot-instrument canvas{height:clamp(74px,14vh,145px);background:#132333;border-radius:4px;cursor:inherit}
+    .pilot-instrument p{margin-top:5px;font-size:10px;color:#a5b6c8}
+    @media(max-width:640px){.pilot-instruments{inset-inline:6px;gap:6px}.pilot-instrument{width:min(45%,172px);padding:5px}.pilot-instrument.rwr{width:min(42%,140px)}.plot .pilot-instrument canvas{height:84px}}
     #plot{position:relative}
     @media(max-width:850px){.playback-body{grid-template-columns:minmax(0,1fr) 272px}}
     @media(max-width:640px){.playback-body{display:grid;grid-template-columns:minmax(0,1fr)}.store-details{padding:10px}.store-legend{font-size:12px}}
@@ -89,6 +100,18 @@
                 <button id="fit" type="button">全局</button>
               </div>
             </div>
+            <div id="pilotInstruments" class="pilot-instruments" hidden>
+              <section id="radarInstrument" class="pilot-instrument" aria-label="机载雷达">
+                <header><strong>机载雷达</strong><span id="radarInstrumentMode"></span></header>
+                <canvas id="radarScopePlot" aria-hidden="true"></canvas>
+                <p id="radarInstrumentStatus"></p>
+              </section>
+              <section id="rwrInstrument" class="pilot-instrument rwr" aria-label="RWR 示意，显示来向 TWS 点迹、STT 锁定和主动雷达导弹">
+                <header><strong>RWR 示意</strong><span id="rwrInstrumentMode"></span></header>
+                <canvas id="rwrScopePlot" aria-hidden="true"></canvas>
+                <p id="rwrInstrumentStatus"></p>
+              </section>
+            </div>
             <p id="viewHint" class="view-hint" hidden></p>
           </div>
           <div class="options">
@@ -114,6 +137,10 @@
             <label id="backgroundOption" hidden><input id="background" type="checkbox" checked>地形底图</label>
             <label id="airfieldOption" hidden><input id="airfields" type="checkbox" checked>机场</label>
             <label id="zoneOption" hidden><input id="zones" type="checkbox" checked>战区</label>
+            <span id="pilotInstrumentOptions" class="radar-options" hidden>
+              <label><input id="showRadarInstrument" type="checkbox" checked>雷达仪表</label>
+              <label title="回放重建的 TWS 扫描、STT 锁定和主动雷达导弹来向"><input id="showRwrInstrument" type="checkbox" checked>RWR 示意</label>
+            </span>
             <div id="aircraftOptions" class="aircraft-options" hidden>
               <button id="aircraftStyle" type="button" title="切换飞机模型和箭头">飞机模型</button>
               <label id="modelSizeOption">模型大小
@@ -141,6 +168,7 @@
     </section>
   </main>
   <script src="/flight-terrain.js"></script>
+  <script src="/flight-instruments.js"></script>
   <script>
     const $ = id => document.getElementById(id);
     const session = decodeURIComponent(location.pathname.split('/').pop());
@@ -193,6 +221,7 @@
     const pilots = new Map();
     const active = new Map();
     const visibleObjects = new Map();
+    const localAircraftModels = new Map();
     const cameraKeyCodes = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight']);
     const cameraKeys = new Set();
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -304,6 +333,7 @@
     }
 
     function preparePilotCamera(followed, view) {
+      requestLocalAircraftModel(followed.track);
       const sample = cameraAt(followed.track.camera, time);
       let axes, offset;
       if (sample) {
@@ -430,16 +460,31 @@
       return [x + w * tx + b * tz - c * ty, y + w * ty + c * tx - a * tz, z + w * tz + a * ty - b * tx];
     }
 
-    function drawAircraftModel(track, point, color, size, factor) {
+    async function requestLocalAircraftModel(track) {
+      const code = track.vehicle;
+      if (!track.local_model || localAircraftModels.has(code)) return;
+      localAircraftModels.set(code, null);
+      let model = false;
+      try {
+        const response = await fetch(`/api/flight-aircraft-model/${encodeURIComponent(code)}`);
+        if (response.ok) model = await response.json();
+      } catch {
+        // Keep the generic model if the local file or server is unavailable.
+      }
+      localAircraftModels.set(code, model);
+      if (usesPilotCamera() && active.get(focusedPilot)?.track.vehicle === code) draw();
+    }
+
+    function drawAircraftModel(track, point, color, size, factor, localMesh) {
       const rotation = aircraftRotation(track, point);
       const meters = viewMode === '3d' && orbitProjection.origin;
       let transform = vertex => rotateBody(vertex, rotation);
-      if (meters) {
+      if (meters && !localMesh) {
         const [length, wingspan] = track.dimensions_m ?? [15, 10];
         // The generic mesh spans 2.42 units nose to tail and 1.88 wingtip to wingtip.
         transform = ([x, y, z]) => rotateBody([x * length / 2.42, y * length / 2.42, z * wingspan / 1.88], rotation);
       }
-      drawVehicleMeshes([[aircraftModel, transform]], point, color, size, factor);
+      drawVehicleMeshes([[localMesh || aircraftModel, transform]], point, color, size, factor, !localMesh);
     }
 
     function modelBox(x0, x1, y0, y1, z0, z1, brightness = 1) {
@@ -485,7 +530,7 @@
       drawVehicleMeshes(parts, point, color, size, factor);
     }
 
-    function drawVehicleMeshes(parts, point, color, size, factor) {
+    function drawVehicleMeshes(parts, point, color, size, factor, outline = true) {
       const away = viewMode === '3d' ? orbitProjection.away : [0, -1, 0];
       const perspective = viewMode === '3d' && orbitProjection.origin;
       const faces = [];
@@ -509,7 +554,15 @@
         const positions = corners.map(vertex => vertex.position);
         const polygon = perspective ? projectPolygon(positions, factor) : positions;
         if (polygon.length < 3) continue;
+        if (!outline) {
+          const area = polygon.reduce((sum, [x, y], i) => {
+            const [nextX, nextY] = polygon[(i + 1) % polygon.length];
+            return sum + x * nextY - y * nextX;
+          }, 0);
+          if (area <= 0) continue;
+        }
         ctx.fillStyle = `rgb(${channels.map(value => Math.min(255, Math.round(value * shade))).join(',')})`;
+        if (!outline) ctx.strokeStyle = ctx.fillStyle;
         ctx.beginPath();
         ctx.moveTo(...polygon[0]);
         for (const vertex of polygon.slice(1)) ctx.lineTo(...vertex);
@@ -890,14 +943,74 @@
       return Math.floor(now / interval) % 2 ? .2 : .95;
     }
 
+    function radarAt(samples) {
+      if (!samples?.length) return null;
+      const sample = samples[countAt(samples, time, frame => frame.since_ms) - 1];
+      return sample && time < sample.until_ms ? sample : null;
+    }
+
+    function drawPilotInstruments(stores) {
+      const locked = usesPilotCamera();
+      $('pilotInstrumentOptions').hidden = !locked;
+      const own = locked && active.get(focusedPilot);
+      const showRadar = $('showRadarInstrument').checked;
+      const showRwr = $('showRwrInstrument').checked;
+      $('pilotInstruments').hidden = !own || own.destroyed || (!showRadar && !showRwr);
+      if ($('pilotInstruments').hidden) return;
+      $('radarInstrument').hidden = !showRadar;
+      $('rwrInstrument').hidden = !showRwr;
+
+      const [a, b, c, w] = aircraftRotation(own.track, own);
+      const relative = target => {
+        const [x, y, z] = rotateBody([target.x - own.x, target.y - own.y, target.z - own.z], [-a, -b, -c, w]);
+        return {bearing: Math.atan2(-z, x), distance: Math.hypot(x, y, z)};
+      };
+      if (showRadar) {
+        const scope = radarAt(own.track.radar_scope);
+        const tracking = radarAt(own.radar);
+        const lock = scope?.mode === 'stt' ? tracking?.lock : null;
+        const ids = new Set(scope?.contacts ?? []);
+        if (lock) ids.add(lock);
+        const contacts = [];
+        for (const uid of ids) {
+          const target = active.get(uid);
+          if (!target || target.destroyed) continue;
+          const designation = uid === lock ? 'lock'
+            : scope.mode === 'tws' && tracking?.tws_selected?.includes(uid) ? 'selected' : '';
+          contacts.push({...relative(target), designation});
+        }
+        const {mode, status} = flightInstruments.radar($('radarScopePlot'), scope, contacts);
+        setText($('radarInstrumentMode'), mode);
+        setText($('radarInstrumentStatus'), status);
+      }
+      if (showRwr) {
+        const sources = [];
+        for (const [uid, source] of active) {
+          if (uid === focusedPilot || source.destroyed) continue;
+          const sample = radarAt(source.radar);
+          if (sample?.lock === focusedPilot) sources.push({...relative(source), kind: 'lock'});
+          else if (sample?.tws?.includes(focusedPilot)) sources.push({...relative(source), kind: 'scan'});
+        }
+        for (const {point} of stores) {
+          if (point.active_radar && point.seeker === 1 && point.lostFor === 0 && point.targetUID === focusedPilot) {
+            sources.push({...relative(point), kind: 'missile'});
+          }
+        }
+        const {mode, threat, status} = flightInstruments.rwr($('rwrScopePlot'), sources);
+        const modeLabel = $('rwrInstrumentMode');
+        modeLabel.dataset.threat = threat;
+        setText(modeLabel, mode);
+        setText($('rwrInstrumentStatus'), status);
+      }
+    }
+
     function drawRadarLinks(factor, mode) {
       const locks = [], designations = [], scans = [];
       if (mode !== 'off') {
         for (const [uid, aircraft] of active) {
           if (aircraft.destroyed || !aircraft.radar || (mode === 'selected' && uid !== focusedPilot)) continue;
-          const index = countAt(aircraft.radar, time, frame => frame.since_ms) - 1;
-          const sample = aircraft.radar[index];
-          if (!sample || time >= sample.until_ms) continue;
+          const sample = radarAt(aircraft.radar);
+          if (!sample) continue;
           const lock = active.get(sample.lock);
           if (lock && !lock.destroyed) locks.push([aircraft, lock]);
           for (const targetUID of sample.tws || []) {
@@ -953,22 +1066,24 @@
       ctx.restore();
     }
 
-    function collectStores() {
+    function collectStores(includeRwr) {
       const stores = [];
-      if (!$('stores').checked) return stores;
+      const showStores = $('stores').checked;
+      if (!showStores && !includeRwr) return stores;
       const showLocks = $('lockLines').checked;
       for (const [index, points] of replay.stores.entries()) {
+        const info = replay.store_info[index] || {};
+        if (!showStores && !info.active_radar) continue;
         const p = pointAt(points, time, storeLimits);
         if (!p) continue;
         const uid = `store:${index}`;
         const [at, , , , speed, seeker, lostFor, distance, load, ...estimate] = points[p.index];
-        const info = replay.store_info[index] || {};
-        const targetUID = seeker === 1 && lostFor === 0 && (showLocks || uid === selected)
+        const targetUID = seeker === 1 && lostFor === 0 && (showLocks || uid === selected || (includeRwr && info.active_radar))
           ? lockTarget(replay.aircraft, at, estimate, info.launcher_uid) : null;
         const kind = info.kind || 'unknown';
         const name = info.model_name || info.model || '型号未知';
         const point = {...p, ...info, kind, name, speed, seeker, lostFor, distance, load, targetUID};
-        visibleObjects.set(uid, point);
+        if (showStores) visibleObjects.set(uid, point);
         stores.push({uid, points, point});
       }
       return stores;
@@ -1045,7 +1160,9 @@
         orbitAxes();
       } else grid(factor);
       replay.features.forEach((feature, index) => drawFeature(feature, index, factor));
-      const stores = collectStores();
+      const includeRwr = perspective && $('showRwrInstrument').checked;
+      const storeData = collectStores(includeRwr);
+      const stores = $('stores').checked ? storeData : [];
       drawRadarLinks(factor, $('airRadarMode').value);
       drawGroundAim(factor);
       drawGroundShells(factor);
@@ -1074,6 +1191,7 @@
           if (track.uid === focusedPilot) drawAircraft(track, point, pilot, factor);
         }
       }
+      drawPilotInstruments(storeData);
       $('blueCount').lastElementChild.textContent = `蓝队 ${teamCounts[1]}`;
       $('redCount').lastElementChild.textContent = `红队 ${teamCounts[2]}`;
       $('storeLabel').textContent = $('stores').checked ? `导弹／火箭 ${stores.length}` : '导弹／火箭';
@@ -1168,6 +1286,7 @@
     function drawPerspectiveAircraft(track, point, pilot, factor, color, highlighted, opacity) {
       const world = worldPoint(point);
       const [length, wingspan] = track.dimensions_m ?? [15, 10];
+      const localMesh = highlighted && localAircraftModels.get(track.vehicle);
       if (highlighted) {
         const [a, b, c, w] = aircraftRotation(track, point);
         const relative = orbitProjection.origin.map((value, i) => value - world[i]);
@@ -1177,13 +1296,29 @@
             Math.abs(side) < .1 * wingspan) return;
       }
       const [dx, dy, depth] = cameraSpace(world);
-      const radius = Math.hypot(length, wingspan) / 2;
+      const radius = localMesh?.radius ?? Math.hypot(length, wingspan) / 2;
       if (depth + radius < cameraNear || Math.abs(dx) - radius > (depth + radius) * width / (2 * factor) ||
           Math.abs(dy) - radius > (depth + radius) * height / (2 * factor)) return;
       ctx.globalAlpha = opacity;
-      drawAircraftModel(track, point, color, 1, factor);
+      // Keep the tracked aircraft at its real size. Distant traffic needs a
+      // screen-space mark once its silhouette is only a few pixels across.
+      const distant = !highlighted && depth >= cameraNear && wingspan * factor / depth < 5;
+      if (!distant) drawAircraftModel(track, point, color, 1, factor, localMesh);
       if (depth >= cameraNear) {
         const [x, y] = perspectiveScreen([dx, dy, depth], factor);
+        if (distant) {
+          ctx.fillStyle = color;
+          ctx.strokeStyle = '#101923';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(x, y - 3.5);
+          ctx.lineTo(x + 3.5, y);
+          ctx.lineTo(x, y + 3.5);
+          ctx.lineTo(x - 3.5, y);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.fill();
+        }
         const hitRadius = Math.max(11, Math.min(90, wingspan * factor / (2 * depth)));
         markers.push({uid: track.uid, x, y, radius: hitRadius});
         if ($('labels').checked || (!highlighted && pilot.highlight)) label(pilot.name, x + hitRadius + 3, y - 8, color);
@@ -1399,11 +1534,15 @@
     }
 
     function updateViewHint(followed = active.get(focusedPilot), view = null, sample = null) {
-      const hint = orbit.following && !followed ? '等待所选玩家的坐标'
+      let hint = orbit.following && !followed ? '等待所选玩家的坐标'
         : usesPilotCamera() ? (sample ? '玩家视角 · 滚轮缩放 · 拖动退出' : '镜头位置缺少记录 · 使用模拟跟拍')
         : orbit.followView ? (view ? '跟随玩家视角 · 拖动可手动旋转' : '此时没有玩家视角记录')
         : document.activeElement === canvas ? 'W/S 前后 · A/D 横移 · Shift 上升 · Ctrl 下降'
         : '点画面后用 W/S 前后 · A/D 横移 · Shift/Ctrl 升降';
+      if (usesPilotCamera() && followed && !followed.ground) {
+        const model = localAircraftModels.get(followed.track.vehicle);
+        hint += model ? ' · 本地机模' : model === null ? ' · 正在读取机模' : ' · 通用机模';
+      }
       setText($('viewHint'), hint);
     }
 
@@ -1643,6 +1782,8 @@
       draw();
     };
     $('groundAimMode').onchange = draw;
+    $('showRadarInstrument').onchange = draw;
+    $('showRwrInstrument').onchange = draw;
     $('zoomIn').onclick = () => zoomView(1.4);
     $('zoomOut').onclick = () => zoomView(1 / 1.4);
     $('fit').onclick = fit;

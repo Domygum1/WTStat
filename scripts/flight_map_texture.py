@@ -61,10 +61,25 @@ def map_texture(game, asset_name, decompress):
     raise ValueError("the calibrated map texture is missing from the local installation")
 
 
-def export_map_texture(game, asset_name, destination, decompress):
-    from PIL import Image
+def export_map_texture(game, asset_name, destination, decompress, reference=None):
+    from PIL import Image, ImageChops, ImageStat
 
     with Image.open(map_texture(game, asset_name, decompress)) as source:
         image = source.convert("RGB")
-    image.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+    if reference is not None:
+        with Image.open(reference) as source:
+            thumb = source.convert("RGB")
+        if image.width <= thumb.width or image.height <= thumb.height:
+            raise ValueError("local map texture has no extra pixels")
+        reduced = image.resize(thumb.size, Image.Resampling.BOX)
+
+        def difference(candidate):
+            return sum(ImageStat.Stat(ImageChops.difference(candidate, thumb)).mean) / 3
+
+        transforms = (Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.FLIP_TOP_BOTTOM, Image.Transpose.ROTATE_180)
+        aligned = difference(reduced)
+        if aligned > 3 or any(difference(reduced.transpose(transform)) <= aligned for transform in transforms):
+            raise ValueError("local map texture does not match the calibrated thumbnail")
+    image.thumbnail((4096, 4096), Image.Resampling.LANCZOS)
     image.save(destination, "WEBP", quality=88, method=4)
+    return image.size
