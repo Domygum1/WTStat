@@ -79,9 +79,12 @@ def hm2_payload(data):
 
 
 def decompress_oodle(ooz, payload, expected, scratch):
+    if ooz is None:
+        raise ValueError("missing Oodle decoder")
     source, target = scratch / "chunk.ooz", scratch / "chunk.raw"
     source.write_bytes(struct.pack("<Q", expected) + payload)
-    subprocess.run([str(ooz), "-d", "-f", str(source), str(target)], check=True, capture_output=True)
+    subprocess.run([str(ooz), "-d", "-f", str(source), str(target)], check=True, capture_output=True,
+                   timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     result = target.read_bytes()
     if len(result) != expected:
         raise ValueError("incorrect Oodle decompressed size")
@@ -189,7 +192,7 @@ def prepare_terrain(level, bounds, ooz, native_step):
                          if width % step == 0 and height % step == 0]
                 if steps:
                     return "HM2", source, min(steps, key=lambda step: abs(step - native_step))
-        except (ValueError, struct.error, subprocess.CalledProcessError):
+        except (ValueError, struct.error, subprocess.SubprocessError):
             if level_block(data, b"lmap") is None:
                 raise
     landmesh = level_block(data, b"lmap")
@@ -243,7 +246,8 @@ def export_raster(unpack, level, bounds, destination, method):
         raster = Path(scratch) / "height.png"
         process = subprocess.run([str(unpack), "level", str(level.resolve()), "--terrain", method,
                                   "--heightmap", str(raster)], capture_output=True, text=True,
-                                 errors="replace", timeout=150)
+                                 errors="replace", timeout=150,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if process.returncode:
             detail = next((line for line in reversed(process.stderr.splitlines()) if line.strip()), "")
             raise ValueError(detail or f"wt-unpack exit code {process.returncode}")
@@ -298,7 +302,7 @@ def export_level(task):
                 messages.append(f"{name}: map image {width}x{height}")
         except ImportError:
             messages.append(f"{name}: install Pillow to export the matching map image")
-        except (ValueError, OSError, struct.error, subprocess.CalledProcessError) as error:
+        except (ValueError, OSError, struct.error, subprocess.SubprocessError) as error:
             reason = f"Oodle exit code {error.returncode}" if isinstance(error, subprocess.CalledProcessError) else error
             messages.append(f"{name}: map image unavailable ({reason})")
     if not images_only and (not missing_only or not destination.is_file()):
@@ -309,7 +313,7 @@ def export_level(task):
             else:
                 columns, rows = export_landmesh(source, bounds, destination)
             messages.append(f"{name}: {method}, {columns}x{rows}")
-        except (ValueError, OSError, struct.error, subprocess.CalledProcessError) as error:
+        except (ValueError, OSError, struct.error, subprocess.SubprocessError) as error:
             reason = f"Oodle exit code {error.returncode}" if isinstance(error, subprocess.CalledProcessError) else error
             if unpack:
                 methods = [("landmesh", "LandMesh ray tracer"), ("hm2", "wt-unpack HM2")]
@@ -324,6 +328,18 @@ def export_level(task):
                         reason = f"{reason}; {raster_error}"
             messages.append(f"{name}: height unavailable ({reason})")
     return messages
+
+
+def map_export_task(level, name, catalog, root, cache, ooz, unpack,
+                    step=8, images_only=False, missing_only=True, refresh_images=False):
+    default_asset = name if name.endswith("_tankmap") else f"{name}_map"
+    thumbnails = root / "vendor" / "WT-Plotter" / "resources" / "map_images"
+    reference = thumbnails / f"{default_asset}_thumb.png"
+    if name in catalog.get("local_images_only", ()) or not reference.is_file():
+        reference = None
+    asset = catalog.get("asset_overrides", {}).get(name, default_asset)
+    return (level, name, catalog["maps"][name], asset, reference, cache, ooz, unpack, step,
+            images_only, missing_only, refresh_images)
 
 
 def main():
@@ -345,11 +361,8 @@ def main():
     root = Path(__file__).resolve().parents[1]
     catalog = json.loads((root / "static" / "flight_map_bounds.json").read_text(encoding="utf-8"))
     bounds = catalog["maps"]
-    overrides = catalog.get("asset_overrides", {})
-    local_images_only = set(catalog.get("local_images_only", ()))
     cache = root / "cache" / "flight_maps"
     cache.mkdir(parents=True, exist_ok=True)
-    thumbnails = root / "vendor" / "WT-Plotter" / "resources" / "map_images"
     ooz = args.ooz.resolve()
     unpack = args.wt_unpack.resolve() if args.wt_unpack else None
     paths = [args.level]
@@ -364,14 +377,8 @@ def main():
     maps = [(level, name) for level in paths for name in (level.stem, f"{level.stem}_tankmap") if name in bounds]
     if not maps:
         print(f"{args.level.name}: no calibrated map bounds")
-    tasks = []
-    for level, name in maps:
-        default_asset = name if name.endswith("_tankmap") else f"{name}_map"
-        reference = thumbnails / f"{default_asset}_thumb.png"
-        if name in local_images_only or not reference.is_file():
-            reference = None
-        tasks.append((level, name, bounds[name], overrides.get(name, default_asset), reference, cache, ooz, unpack, args.step,
-                      args.images_only, args.missing_only, args.refresh_images))
+    tasks = [map_export_task(level, name, catalog, root, cache, ooz, unpack, args.step,
+                             args.images_only, args.missing_only, args.refresh_images) for level, name in maps]
 
     def print_reports(reports):
         for messages in reports:

@@ -20,6 +20,7 @@ from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from aircraft_models import MIN_AIRCRAFT_RB, load_aircraft_obj
+from flight_map_cache import FlightMapCache
 
 ROOT = Path(__file__).resolve().parent
 DB = ROOT / "data" / "wtstat.sqlite3"
@@ -28,6 +29,7 @@ REPLAYS = ROOT / "cache" / "replays"
 PARSER = ROOT / "bin" / "wtstat_results.exe"
 HASHES = ROOT / "vendor" / "wrpl-inspector" / "data" / "ecshashes.json"
 REPLAY_MAP_IMAGES = ROOT / "cache" / "flight_maps"
+FLIGHT_MAP_CACHE = FlightMapCache()
 REPLAY_AIRCRAFT_MODELS = ROOT / "cache" / "aircraft_models"
 FILES = "https://wt-game-replays.warthunder.com"
 MAX_REPLAY_PARTS = 256
@@ -292,14 +294,28 @@ def flight_map_asset(level):
 
 @app.get("/api/flight-map/{level}")
 def flight_map_metadata(level: str, ground: bool = False):
-    maps = flight_map_catalog().get("maps", {})
+    catalog = flight_map_catalog()
+    maps = catalog.get("maps", {})
     tactical_level = f"{level}_tankmap"
+    pending = False
+    if ground and tactical_level in maps:
+        pending = FLIGHT_MAP_CACHE.generating(tactical_level, catalog, ROOT, REPLAY_MAP_IMAGES)
     tactical = ground and tactical_level in maps and (REPLAY_MAP_IMAGES / f"{tactical_level}.webp").is_file()
     if tactical:
         level = tactical_level
-    asset = flight_map_asset(level)
-    metadata = {"bounds": maps[level], "image": f"/flight-map/{level}",
-                "detail": "high" if asset.suffix == ".webp" else "thumb"}
+    elif not pending and level in maps:
+        pending = FLIGHT_MAP_CACHE.generating(level, catalog, ROOT, REPLAY_MAP_IMAGES)
+    try:
+        asset = flight_map_asset(level)
+    except HTTPException:
+        if pending:
+            return {"generating": True}
+        raise
+    high = asset.suffix == ".webp"
+    image = f"/flight-map/{level}?detail=high" if high else f"/flight-map/{level}"
+    metadata = {"bounds": maps[level], "image": image, "detail": "high" if high else "thumb"}
+    if pending:
+        metadata["generating"] = True
     if tactical:
         metadata["tactical"] = True
     if (REPLAY_MAP_IMAGES / f"{level}.wth").is_file():

@@ -137,16 +137,17 @@ const flightTerrain = {
         indices[offset++] = i + width + 1;
       }
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    const vertexBuffer = gl.createBuffer(), indexBuffer = gl.createBuffer(), mapTexture = gl.createTexture();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
     gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.bindTexture(gl.TEXTURE_2D, mapTexture);
     let texture = map.image;
     const textureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     const imageSize = Math.max(texture.naturalWidth, texture.naturalHeight);
@@ -175,10 +176,20 @@ const flightTerrain = {
     gl.frontFace(gl.CW);
     gl.enable(gl.CULL_FACE);
     gl.clearColor(0, 0, 0, 0);
-    if (gl.getError() !== gl.NO_ERROR) return null;
+    function destroy() {
+      gl.deleteTexture(mapTexture);
+      gl.deleteBuffer(vertexBuffer);
+      gl.deleteBuffer(indexBuffer);
+      gl.deleteProgram(program);
+    }
+    if (gl.getError() !== gl.NO_ERROR) {
+      destroy();
+      return null;
+    }
     let previousCamera;
     const count = indices.length;
     return {
+      destroy,
       draw(projection, orbit, overlay) {
         if (gl.isContextLost()) return false;
         const {clientWidth, clientHeight, width: pixelWidth, height: pixelHeight} = overlay;

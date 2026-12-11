@@ -68,6 +68,7 @@
     <div class="heading">
       <div><h1 id="replayTitle">飞行回放</h1><p id="mapName" class="muted"></p></div>
       <p id="coverage" class="status muted" aria-live="polite"></p>
+      <p id="mapStatus" class="status muted" role="status" hidden>正在从本机游戏生成地图…</p>
     </div>
     <div id="loading" class="load-state">
       <p id="status" class="status" role="status">正在读取服务器回放，缺少的分段会按需获取…</p>
@@ -1620,10 +1621,7 @@
           maxY = Math.max(maxY, y);
         }
       }
-      basemap = terrain;
-      if (basemap?.heightfield && !basemap.tactical && !flightTerrain.matchesAirfields(basemap.heightfield, data.features)) {
-        basemap.heightfield = null;
-      }
+      installTerrain(terrain, data.features);
       if (basemap && !isGround) {
         const [left, bottom, right, top] = basemap.bounds;
         minX = Math.min(minX, left);
@@ -1714,7 +1712,6 @@
       $('groundAimOption').hidden = !groundTracks.some(track => track.aim?.length);
       $('shellOption').hidden = !data.shells?.length;
       $('stores').checked = data.stores.length > 0;
-      $('backgroundOption').hidden = !basemap;
       $('airfieldOption').hidden = !data.features.some(f => f.kind.endsWith('airfield'));
       $('zoneOption').hidden = !data.features.some(f => !f.kind.endsWith('airfield'));
       $('loading').hidden = true;
@@ -1724,12 +1721,30 @@
       resize();
     }
 
-    async function loadTerrain(level, ground) {
+    function installTerrain(terrain, features) {
+      if (terrain?.heightfield && !terrain.tactical && !flightTerrain.matchesAirfields(terrain.heightfield, features)) {
+        terrain.heightfield = null;
+      }
+      terrainRenderer?.destroy();
+      terrainRenderer = undefined;
+      basemap = terrain;
+      $('backgroundOption').hidden = !basemap;
+    }
+
+    async function terrainMetadata(level, ground) {
       if (!level) return null;
       try {
         const response = await fetch(`/api/flight-map/${encodeURIComponent(level)}${ground ? '?ground=1' : ''}`);
-        if (!response.ok) return null;
-        const terrain = await response.json();
+        return response.ok ? await response.json() : null;
+      } catch {
+        return null;
+      }
+    }
+
+    async function loadTerrain(level, ground, metadata = undefined) {
+      try {
+        const terrain = metadata === undefined ? await terrainMetadata(level, ground) : metadata;
+        if (!terrain?.image) return null;
         const heightfield = terrain.heightmap ? fetch(terrain.heightmap).then(async result => {
           if (!result.ok) return null;
           return flightTerrain.parse(await result.arrayBuffer(), terrain.bounds);
@@ -1743,6 +1758,22 @@
       }
     }
 
+    async function waitForTerrain(data, ground) {
+      $('mapStatus').hidden = false;
+      let metadata;
+      do {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        metadata = await terrainMetadata(data.level, ground);
+      } while (replay === data && metadata?.generating);
+      const terrain = await loadTerrain(data.level, ground, metadata);
+      if (replay !== data) return;
+      $('mapStatus').hidden = true;
+      if (terrain) {
+        installTerrain(terrain, data.features);
+        draw();
+      }
+    }
+
     async function load() {
       $('retry').hidden = true;
       $('status').classList.remove('error');
@@ -1751,7 +1782,10 @@
         const response = await fetch(`/api/replay/${encodeURIComponent(session)}/flight-tracks`);
         const data = await response.json();
         if (!response.ok) throw Error(typeof data.detail === 'string' ? data.detail : `HTTP ${response.status}`);
-        initPlayback(data, await loadTerrain(data.level, data.battle_group === 'tank'));
+        const ground = data.battle_group === 'tank';
+        const metadata = await terrainMetadata(data.level, ground);
+        initPlayback(data, await loadTerrain(data.level, ground, metadata));
+        if (metadata?.generating) void waitForTerrain(data, ground);
       } catch (error) {
         $('status').classList.add('error');
         $('status').textContent = error.message;

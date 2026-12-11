@@ -58,7 +58,11 @@
 
 地形底图按关卡定义的 `mapCoord0` / `mapCoord1` 四至绘制，左上对应最小 X、最大 Z，轨迹和标记使用同一世界坐标投影。地图目录见 `static/flight_map_bounds.json`。本地 `cache/flight_maps/` 中有对应高清图时优先显示，否则使用 WT-Plotter 随附且已校验取景范围的地图。机场跑道端点和轰炸区、占领区、补给区、离场区的位置来自该场回放，地图层可以单独开关。
 
-3D 按地图加载本机提取的高度网格，优先使用覆盖底图范围的 HM2 高度数据，也可使用 LandMesh 地表三角网和射线查询网格重建。跑道使用回放里的端点高程，战区沿地表绘制。缺少可用地形、地形与底图或回放坐标不一致、或 WebGL 2 不可用时会显示平面底图。以下命令使用本机 Oodle 解码器 `ooz` 和可选的 `wt-unpack`（0.5.1 或更新版本）批量生成 `cache/flight_maps/` 内缺少的地形缓存。
+第一次打开某张回放地图时，WTStat 会在后台从本机游戏目录生成缺少的高清底图和 3D 地形。它会检查常见安装路径和 Steam 库，包括位于其他磁盘的库。自定义安装位置可在启动 WTStat 前设置 `WTSTAT_GAME_DIR`，指向包含 `levels` 文件夹的游戏目录。生成期间可以照常播放和拖动时间条，生成完成后会自动加载。
+
+64 位 Windows 首次生成地图时会从官方 GitHub Release 下载固定版本的 `ooz` 和 `wt-unpack`，校验 SHA‑256 后保存到 `cache/map_tools/`。已有解码工具时，可通过 `WTSTAT_OOZ` 和 `WTSTAT_WT_UNPACK` 指定可执行文件路径。生成的 WebP 底图和 `.wth` 高度网格保存在 `cache/flight_maps/`，下次直接读取。两个缓存目录都在 Git 忽略范围内，换电脑时可以复制地图缓存，也可以按需重新生成。
+
+3D 优先使用覆盖底图范围的 HM2 高度数据，也可用 LandMesh 地表三角网或射线查询网格重建。跑道使用回放里的端点高程，战区沿地表绘制。缺少可用地形、地形与底图或回放坐标不一致、或 WebGL 2 不可用时会显示平面底图。要一次预生成全部已标定地图，可以使用以下命令。
 
 ```powershell
 .venv\Scripts\python.exe scripts\extract_flight_terrain.py "C:\Games\WarThunder\levels" --ooz "C:\path\to\ooz.exe" --wt-unpack "C:\path\to\wt-unpack.exe" --all-levels --missing-only --jobs 4
