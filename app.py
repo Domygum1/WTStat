@@ -31,6 +31,7 @@ HASHES = ROOT / "vendor" / "wrpl-inspector" / "data" / "ecshashes.json"
 REPLAY_MAP_IMAGES = ROOT / "cache" / "flight_maps"
 FLIGHT_MAP_CACHE = FlightMapCache()
 REPLAY_AIRCRAFT_MODELS = ROOT / "cache" / "aircraft_models"
+REPLAY_AIRCRAFT_FAMILIES = {"f_15": "f15", "f_16": "f16"}
 FILES = "https://wt-game-replays.warthunder.com"
 MAX_REPLAY_PARTS = 256
 UA = "WTStat/1.0 (local personal replay viewer)"
@@ -1392,16 +1393,26 @@ def supports_local_aircraft_model(code):
     return info.get("category") == "aviation" and (info.get("br_rb") or 0) >= MIN_AIRCRAFT_RB
 
 
+def local_aircraft_model_path(code):
+    if not supports_local_aircraft_model(code):
+        return None
+    folder = REPLAY_AIRCRAFT_MODELS.resolve()
+    family = REPLAY_AIRCRAFT_FAMILIES.get(code[:4])
+    for name in (code, family) if family else (code,):
+        path = (folder / f"{name}.obj").resolve()
+        if path.parent == folder and path.is_file():
+            return path
+    return None
+
+
 @app.get("/api/flight-aircraft-model/{code}")
 def flight_aircraft_model(code: str):
-    if not supports_local_aircraft_model(code):
-        raise HTTPException(404, "无可用的本地飞机模型。")
-    folder = REPLAY_AIRCRAFT_MODELS.resolve()
     try:
-        path = (folder / f"{code}.obj").resolve()
-        if path.parent != folder or not path.is_file():
+        path = local_aircraft_model_path(code)
+        if path is None:
             raise HTTPException(404, "无可用的本地飞机模型。")
-        mesh = load_aircraft_obj(path)
+        family = path.stem in REPLAY_AIRCRAFT_FAMILIES.values()
+        mesh = load_aircraft_obj(path, group_shading=family)
     except (OSError, ValueError) as error:
         raise HTTPException(422, "本地飞机模型无法读取。") from error
     return JSONResponse(mesh, headers={"Cache-Control": "no-store"})
@@ -1449,9 +1460,13 @@ def flight_tracks(session: str):
         for track in playback.get("aircraft", ()):
             if size := dimensions.get(track.get("vehicle")):
                 track["dimensions_m"] = size
-            if supports_local_aircraft_model(track.get("vehicle")):
+            if local_aircraft_model_path(track.get("vehicle")) is not None:
                 track["local_model"] = True
     names = missile_names()
+    for track in playback.get("aircraft", ()):
+        for item in (track.get("loadout") or {}).get("items", ()):
+            if matched := names.get(item.get("model")):
+                item["name"] = matched["name"]
     for store in playback.get("store_info", ()):
         if matched := names.get(store.get("model")):
             store["model_name"] = matched["name"]

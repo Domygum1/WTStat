@@ -45,6 +45,15 @@
     .view-hint{position:absolute;right:12px;bottom:12px;max-width:calc(100% - 82px);padding:4px 7px;border-radius:5px;background:#142333d9;font-size:11px;color:#c5d5e4;pointer-events:none}
     .plot canvas:focus-visible{outline:2px solid #eacc8b;outline-offset:-2px}
     .plot .terrain-layer{position:absolute;inset:0;pointer-events:none}
+    .mini-map{position:absolute;top:11px;left:11px;width:clamp(155px,31%,320px);border:1px solid #526779;border-radius:7px;overflow:hidden;background:#142331}
+    .mini-map header{display:flex;justify-content:space-between;align-items:center;gap:4px;padding:3px 5px 3px 8px;font-size:12px}
+    .mini-map button{padding:2px 6px;font-size:12px;border-radius:4px}
+    .plot .mini-map canvas{height:clamp(105px,19vh,200px);border-top:1px solid #35495b}
+    @media(max-width:820px){.mini-map{top:51px;left:6px}}
+    .loadout{border-top:1px solid var(--line);padding:9px 15px 11px;font-size:13px}
+    .loadout header,.loadout ul{display:flex;gap:5px 12px;align-items:baseline;flex-wrap:wrap}
+    .loadout header span,.loadout p{font-size:12px;color:var(--muted)}
+    .loadout ul{padding:0;margin:6px 0 0;list-style:none}.loadout p{margin:5px 0 0}
     .plot.pilot-camera{background:linear-gradient(#1a3954,#507084)}
     .pilot-instruments{position:absolute;inset:auto 12px 42px;display:flex;align-items:end;justify-content:space-between;gap:12px;pointer-events:none}
     .pilot-instrument{width:min(37%,204px);padding:8px;background:#101d2aeb;border:1px solid #708798;border-radius:8px;color:#c8dbe9;box-shadow:0 3px 12px #07111c48}
@@ -88,6 +97,15 @@
           <div class="plot">
             <canvas id="terrainLayer" class="terrain-layer" aria-hidden="true" hidden></canvas>
             <canvas id="plot" tabindex="0" aria-label="空战坐标俯视图"></canvas>
+            <section id="miniMap" class="mini-map" aria-label="2D 小地图" hidden>
+              <header><strong>2D</strong><div role="group" aria-label="小地图操作">
+                <button id="miniOut" type="button" aria-label="缩小小地图">−</button>
+                <button id="miniIn" type="button" aria-label="放大小地图">+</button>
+                <button id="miniCenter" type="button" aria-label="小地图定位选中标记" disabled>定位</button>
+                <button id="miniFit" type="button">全局</button>
+              </div></header>
+              <canvas id="miniPlot" tabindex="0" aria-label="交互式战场俯视图"></canvas>
+            </section>
             <div class="view-tools">
               <div class="view-switch" role="group" aria-label="回放视角">
                 <button id="view2d" type="button" aria-pressed="true">2D</button>
@@ -120,6 +138,7 @@
             <span id="redCount" class="key red"><i class="dot"></i><span>红队 0</span></span>
             <label><input id="trails" type="checkbox" checked>航迹尾线</label>
             <label><input id="labels" type="checkbox">玩家名</label>
+            <label id="miniMapOption" hidden><input id="showMiniMap" type="checkbox" checked>2D 小地图</label>
             <label id="storeOption" class="store"><input id="stores" type="checkbox" checked><span id="storeLabel">导弹／火箭</span></label>
             <span id="storeLegend" class="store-legend" hidden><span class="store-type store-radar">● 雷达</span><span class="store-type store-ir">◆ 红外</span><span class="store-type store-optical">▲ 光学</span><span class="store-type">▪ 未分类</span></span>
             <label id="lockOption" hidden title="按雷达导引头记录的位置匹配玩家"><input id="lockLines" type="checkbox" checked>TRK 锁定线</label>
@@ -151,6 +170,11 @@
             </div>
           </div>
           <div class="selection"><span id="selectedText">点选标记或名单可查看玩家</span><button id="center" type="button" hidden>定位</button></div>
+          <section id="loadoutPanel" class="loadout" aria-labelledby="loadoutHeading" hidden>
+            <header><strong id="loadoutHeading">剩余挂载</strong><span id="loadoutPilot"></span><span>导弹／火箭</span></header>
+            <ul id="loadoutItems"></ul>
+            <p id="loadoutStatus"></p>
+          </section>
           <dl id="storeDetails" class="store-details mono" hidden>
             <div><dt>发射玩家</dt><dd id="storeLauncher">—</dd></div>
             <div><dt>载机</dt><dd id="storeAircraft">—</dd></div>
@@ -176,7 +200,10 @@
     const searchedUID = new URLSearchParams(location.search).get('player');
     const canvas = $('plot');
     const terrainLayer = $('terrainLayer');
-    const ctx = canvas.getContext('2d');
+    const mainContext = canvas.getContext('2d');
+    const miniCanvas = $('miniPlot');
+    const miniContext = miniCanvas.getContext('2d');
+    let ctx = mainContext;
     const timeline = $('timeline');
     const modelSize = $('modelSize');
     const aircraftStyle = $('aircraftStyle');
@@ -238,6 +265,7 @@
     let frame = 0, previousFrame = null, playing = false, scrubPointer = null, resumeAfterDrag = false;
     let width = 0, height = 0, originX = 0, originZ = 0, zoom = 1;
     let drag = null, markers = [], basemap = null;
+    let miniDrag = null, miniMarkers = [];
     let viewMode = '2d', orbitProjection;
     let terrainRenderer, raisedTerrain = false;
     let previousCameraFrame = null;
@@ -288,8 +316,8 @@
               speed: seconds > 0 ? Math.hypot(dx, dy, dz) / seconds : null};
     }
 
-    function scale() {
-      return Math.min(Math.max(width - 54, 1) / bounds.spanX, Math.max(height - 54, 1) / bounds.spanZ) * zoom;
+    function scale(w = width, h = height, padding = 54) {
+      return Math.min(Math.max(w - padding, 1) / bounds.spanX, Math.max(h - padding, 1) / bounds.spanZ) * zoom;
     }
 
     function screen(x, z, factor) {
@@ -542,20 +570,21 @@
           return {position: perspective ? world : project(...world, factor),
             depth: x * away[0] + y * away[1] + z * away[2]};
         });
-        for (const [indices, shade] of mesh.faces) {
+        for (const [indices, shade, doubleSided] of mesh.faces) {
           const corners = indices.map(index => vertices[index]);
-          faces.push({corners, shade, depth: corners.reduce((sum, vertex) => sum + vertex.depth, 0) / corners.length});
+          faces.push({corners, shade, doubleSided,
+            depth: corners.reduce((sum, vertex) => sum + vertex.depth, 0) / corners.length});
         }
       }
       faces.sort((a, b) => b.depth - a.depth);
       const channels = [1, 3, 5].map(offset => Number.parseInt(color.slice(offset, offset + 2), 16));
       ctx.strokeStyle = '#101923';
       ctx.lineWidth = .65;
-      for (const {corners, shade} of faces) {
+      for (const {corners, shade, doubleSided} of faces) {
         const positions = corners.map(vertex => vertex.position);
         const polygon = perspective ? projectPolygon(positions, factor) : positions;
         if (polygon.length < 3) continue;
-        if (!outline) {
+        if (!outline && !doubleSided) {
           const area = polygon.reduce((sum, [x, y], i) => {
             const [nextX, nextY] = polygon[(i + 1) % polygon.length];
             return sum + x * nextY - y * nextX;
@@ -712,7 +741,9 @@
       const [x, y] = project(wx, worldY, wz, factor);
       const visibleCenter = Number.isFinite(x);
       const team = feature.team === 1 ? '蓝队' : feature.team === 2 ? '红队' : '';
-      visibleObjects.set(uid, {x: wx, y: worldY, z: wz, name: team + name, elevation});
+      if (ctx === mainContext || !visibleObjects.has(uid)) {
+        visibleObjects.set(uid, {x: wx, y: worldY, z: wz, name: team + name, elevation});
+      }
       if (visibleCenter) markers.push({uid, x, y});
       ctx.save();
       ctx.strokeStyle = color;
@@ -1160,14 +1191,10 @@
         if (!raisedTerrain) orbitGrid(factor);
         orbitAxes();
       } else grid(factor);
-      replay.features.forEach((feature, index) => drawFeature(feature, index, factor));
       const includeRwr = perspective && $('showRwrInstrument').checked;
       const storeData = collectStores(includeRwr);
       const stores = $('stores').checked ? storeData : [];
-      drawRadarLinks(factor, $('airRadarMode').value);
-      drawGroundAim(factor);
-      drawGroundShells(factor);
-      drawStoreLinks(stores, factor);
+      drawOverlays(stores, factor);
       if (is3D) {
         const modelScale = showAircraftModels
           ? modelSize.valueAsNumber / 100 * Math.max(1, Math.min(2.2, Math.sqrt(orbit.zoom)))
@@ -1184,14 +1211,9 @@
           else drawStore(item, factor);
         }
       } else {
-        for (const {track, point, pilot} of aircraft) {
-          if (track.uid !== focusedPilot) drawAircraft(track, point, pilot, factor);
-        }
-        for (const store of stores) drawStore(store, factor);
-        for (const {track, point, pilot} of aircraft) {
-          if (track.uid === focusedPilot) drawAircraft(track, point, pilot, factor);
-        }
+        drawFlatObjects(aircraft, stores, factor);
       }
+      if (is3D && !$('miniMap').hidden) drawMiniMap(aircraft, stores);
       drawPilotInstruments(storeData);
       $('blueCount').lastElementChild.textContent = `蓝队 ${teamCounts[1]}`;
       $('redCount').lastElementChild.textContent = `红队 ${teamCounts[2]}`;
@@ -1209,6 +1231,49 @@
         setText(pilot.deaths, String(countAt(pilot.deaths_ms || [], time)));
       }
       showSelection();
+    }
+
+    function drawOverlays(stores, factor) {
+      replay.features.forEach((feature, index) => drawFeature(feature, index, factor));
+      drawRadarLinks(factor, $('airRadarMode').value);
+      drawGroundAim(factor);
+      drawGroundShells(factor);
+      drawStoreLinks(stores, factor);
+    }
+
+    function drawFlatObjects(aircraft, stores, factor) {
+      for (const {track, point, pilot} of aircraft) {
+        if (track.uid !== focusedPilot) drawAircraft(track, point, pilot, factor);
+      }
+      for (const store of stores) drawStore(store, factor);
+      for (const {track, point, pilot} of aircraft) {
+        if (track.uid === focusedPilot) drawAircraft(track, point, pilot, factor);
+      }
+    }
+
+    function drawMiniMap(aircraft, stores) {
+      const w = miniCanvas.clientWidth, h = miniCanvas.clientHeight;
+      if (!w || !h) return;
+      const dpr = window.devicePixelRatio || 1;
+      const pixelWidth = Math.round(w * dpr), pixelHeight = Math.round(h * dpr);
+      if (miniCanvas.width !== pixelWidth || miniCanvas.height !== pixelHeight) {
+        miniCanvas.width = pixelWidth;
+        miniCanvas.height = pixelHeight;
+      }
+      miniContext.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const mainView = [ctx, width, height, viewMode, markers, raisedTerrain];
+      miniMarkers = [];
+      [ctx, width, height, viewMode, markers, raisedTerrain] = [miniContext, w, h, '2d', miniMarkers, false];
+      try {
+        ctx.clearRect(0, 0, width, height);
+        const factor = scale(w, h, 24);
+        drawMap(factor);
+        grid(factor);
+        drawOverlays(stores, factor);
+        drawFlatObjects(aircraft, stores, factor);
+      } finally {
+        [ctx, width, height, viewMode, markers, raisedTerrain] = mainView;
+      }
     }
 
     function drawAircraft(track, p, pilot, factor, modelScale = 0) {
@@ -1278,7 +1343,7 @@
         ctx.fill();
         ctx.restore();
       }
-      if (highlighted || pilot.highlight || $('labels').checked) {
+      if (ctx === mainContext && (highlighted || pilot.highlight || $('labels').checked)) {
         label(pilot.name, x + (modelPixels ? radius + 3 : 9), y - 8, color);
       }
       ctx.globalAlpha = 1;
@@ -1361,6 +1426,58 @@
       }
       if ($('selectedText').textContent !== text) $('selectedText').textContent = text;
       $('center').hidden = !(point || object);
+      $('miniCenter').disabled = !(point || object);
+      showLoadout();
+    }
+
+    function showLoadout() {
+      const pilot = pilots.get(focusedPilot);
+      // Inventory still has a timestamp when the aircraft moves discontinuously on rearm.
+      const track = active.get(focusedPilot)?.track || pilot?.tracks.findLast(track =>
+        track.points[0][0] <= time && time <= track.points.at(-1)[0] &&
+        (!track.removed_ms || time < track.removed_ms));
+      const destroyed = Boolean(track?.destroyed_ms && time >= track.destroyed_ms);
+      $('loadoutPanel').hidden = !pilot || Boolean(track?.ground) || replay.battle_group === 'tank';
+      if ($('loadoutPanel').hidden) return;
+      setText($('loadoutPilot'), pilot.name);
+      const loadout = track?.loadout;
+      const remaining = new Map();
+      const unknownGroups = new Set();
+      if (loadout && !destroyed) {
+        for (const item of loadout.items) {
+          if (!item.model) {
+            unknownGroups.add(item.group);
+            continue;
+          }
+          const sample = item.remaining?.[countAt(item.remaining, time, state => state.time_ms) - 1];
+          remaining.set(`${item.group}:${item.model}`, {...item, count: sample?.count ?? item.count});
+        }
+        // Older parser builds only supply initial counts and launch records.
+        if (!loadout.items.some(item => item.remaining)) {
+          for (const shot of loadout.shots || []) {
+            if (shot.time_ms > time) break;
+            const item = remaining.get(`${shot.group}:${shot.model}`);
+            if (item?.count > 0) item.count--;
+            else unknownGroups.add(shot.group);
+          }
+        }
+      }
+      const reloads = loadout?.reloads_ms || [];
+      const rearmed = reloads[countAt(reloads, time) - 1];
+      const uncertain = unknownGroups.size || [...remaining.values()].some(item => item.count < 0);
+      const status = !track ? '此时无在场载机' : destroyed ? '载机已击毁'
+        : !loadout ? '出击挂载未知'
+        : [rearmed != null ? `最近补弹 ${clock(rearmed)}` : '按出击配置与发射记录',
+            uncertain ? '部分数量未知' : '', '抛弃挂载未计入'].filter(Boolean).join(' · ');
+      setText($('loadoutStatus'), status);
+      const labels = [...remaining.values()].map(item =>
+        `${item.name || item.model} × ${unknownGroups.has(item.group) || item.count < 0 ? '未知' : item.count}`);
+      if (!labels.length && unknownGroups.size) labels.push('剩余数量未知');
+      const list = $('loadoutItems');
+      if (labels.length !== list.childElementCount ||
+          labels.some((label, i) => label !== list.children[i]?.textContent)) {
+        list.replaceChildren(...labels.map(label => Object.assign(document.createElement('li'), {textContent: label})));
+      }
     }
 
     function setText(element, text) {
@@ -1448,12 +1565,14 @@
       if (viewMode === '3d') {
         resetOrbit();
         updateFollowControl();
-      } else {
-        originX = bounds.x;
-        originZ = bounds.z;
-        zoom = 1;
-      }
+      } else resetFlatView();
       draw();
+    }
+
+    function resetFlatView() {
+      originX = bounds.x;
+      originZ = bounds.z;
+      zoom = 1;
     }
 
     function resetOrbit() {
@@ -1477,11 +1596,15 @@
         draw();
         return;
       }
-      const old = scale();
+      zoomFlat(multiplier, x, y, width, height, 54);
+    }
+
+    function zoomFlat(multiplier, x, y, w, h, padding) {
+      const old = scale(w, h, padding);
       zoom = Math.max(1, Math.min(32, zoom * multiplier));
-      const next = scale();
-      originX += (x - width / 2) * (1 / old - 1 / next);
-      originZ -= (y - height / 2) * (1 / old - 1 / next);
+      const next = scale(w, h, padding);
+      originX += (x - w / 2) * (1 / old - 1 / next);
+      originZ -= (y - h / 2) * (1 / old - 1 / next);
       draw();
     }
 
@@ -1556,6 +1679,8 @@
       $('follow').hidden = !is3D;
       $('followView').hidden = !is3D;
       $('viewHint').hidden = !is3D;
+      $('miniMapOption').hidden = !is3D;
+      $('miniMap').hidden = !is3D || !$('showMiniMap').checked;
       if (is3D) updateAircraftStyle();
       else {
         $('aircraftOptions').hidden = true;
@@ -1823,6 +1948,59 @@
     $('fit').onclick = fit;
     $('view2d').onclick = () => setView('2d');
     $('view3d').onclick = () => setView('3d');
+    $('showMiniMap').onchange = () => {
+      $('miniMap').hidden = viewMode !== '3d' || !$('showMiniMap').checked;
+      draw();
+    };
+    function zoomMini(multiplier, x = miniCanvas.clientWidth / 2, y = miniCanvas.clientHeight / 2) {
+      zoomFlat(multiplier, x, y, miniCanvas.clientWidth, miniCanvas.clientHeight, 24);
+    }
+    $('miniIn').onclick = () => zoomMini(1.4);
+    $('miniOut').onclick = () => zoomMini(1 / 1.4);
+    $('miniFit').onclick = () => {
+      resetFlatView();
+      draw();
+    };
+    $('miniCenter').onclick = () => {
+      const point = active.get(selected) || visibleObjects.get(selected);
+      if (!point) return;
+      originX = point.x;
+      originZ = point.z;
+      draw();
+    };
+    miniCanvas.addEventListener('wheel', event => {
+      if (event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      const rect = miniCanvas.getBoundingClientRect();
+      zoomMini(event.deltaY < 0 ? 1.16 : 1 / 1.16, event.clientX - rect.left, event.clientY - rect.top);
+    }, {passive: false});
+    miniCanvas.onpointerdown = event => {
+      if (event.button !== 0 || miniDrag) return;
+      miniDrag = {pointer: event.pointerId, x: event.clientX, y: event.clientY, startX: originX, startZ: originZ};
+      miniCanvas.setPointerCapture(event.pointerId);
+    };
+    miniCanvas.onpointermove = event => {
+      if (miniDrag?.pointer !== event.pointerId) return;
+      const dx = event.clientX - miniDrag.x, dy = event.clientY - miniDrag.y;
+      if (!miniDrag.moved && Math.hypot(dx, dy) < 4) return;
+      miniDrag.moved = true;
+      miniCanvas.classList.add('dragging');
+      const factor = scale(miniCanvas.clientWidth, miniCanvas.clientHeight, 24);
+      originX = miniDrag.startX - dx / factor;
+      originZ = miniDrag.startZ + dy / factor;
+      draw();
+    };
+    miniCanvas.onpointerup = event => {
+      if (miniDrag?.pointer !== event.pointerId) return;
+      if (!miniDrag.moved) selectMarker(event, miniCanvas, miniMarkers);
+      miniDrag = null;
+      miniCanvas.classList.remove('dragging');
+    };
+    miniCanvas.onlostpointercapture = miniCanvas.onpointercancel = event => {
+      if (miniDrag?.pointer !== event.pointerId) return;
+      miniDrag = null;
+      miniCanvas.classList.remove('dragging');
+    };
     modelSize.oninput = () => {
       updateModelSizeLabel();
       draw();
@@ -1921,20 +2099,21 @@
       originZ = drag.startZ + dy / scale();
       draw();
     };
+    function selectMarker(event, surface, hits) {
+      const rect = surface.getBoundingClientRect();
+      const x = event.clientX - rect.left, y = event.clientY - rect.top;
+      let clicked = null, distance = Infinity;
+      for (const marker of hits) {
+        const delta = Math.hypot(marker.x - x, marker.y - y);
+        if (delta >= distance || delta >= (marker.radius ?? 11)) continue;
+        clicked = marker;
+        distance = delta;
+      }
+      if (clicked) select(clicked.uid);
+    }
     canvas.onpointerup = event => {
       if (drag?.pointer !== event.pointerId) return;
-      if (!drag.moved) {
-        const rect = canvas.getBoundingClientRect();
-        const x = event.clientX - rect.left, y = event.clientY - rect.top;
-        let clicked = null, distance = Infinity;
-        for (const marker of viewMode === '3d' ? [...markers].reverse() : markers) {
-          const delta = Math.hypot(marker.x - x, marker.y - y);
-          if (delta >= distance || delta >= (marker.radius ?? 11)) continue;
-          clicked = marker;
-          distance = delta;
-        }
-        if (clicked) select(clicked.uid);
-      }
+      if (!drag.moved) selectMarker(event, canvas, viewMode === '3d' ? [...markers].reverse() : markers);
       drag = null;
       canvas.classList.remove('dragging');
     };

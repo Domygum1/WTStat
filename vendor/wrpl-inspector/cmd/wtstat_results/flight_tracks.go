@@ -53,6 +53,7 @@ type flightTrack struct {
 	Camera     []flightCameraPoint      `json:"camera,omitempty"`
 	Gun        []flightViewPoint        `json:"gun,omitempty"`
 	Aim        []groundAimPoint         `json:"aim,omitempty"`
+	Loadout    *flightLoadout           `json:"loadout,omitempty"`
 }
 
 type flightPlayer struct {
@@ -83,22 +84,24 @@ type flightReplay struct {
 }
 
 type flightReader struct {
-	matcher      *packet.ParserMatcher
-	slots        *packetslot.PacketSlotParser
-	model        packetfm.PacketFlightModelParser
-	tracks       map[*packetecs2.Entity]*flightTrack
-	ground       groundSyncReader
-	shells       groundShellReader
-	cameraOwners map[uint64]*packetecs2.Entity
-	stores       map[uint32][]storeSample
-	launches     map[uint32][]storeLaunch
-	weapons      *flightWeapons
-	radars       flightRadarCatalog
-	loadouts     map[*packetecs2.Entity]map[uint32]string
-	ecs          *packetecs2.PacketECSParser
-	deaths       []flightDeath
-	mission      missionPositionReader
-	output       *flightReplay
+	matcher       *packet.ParserMatcher
+	slots         *packetslot.PacketSlotParser
+	model         packetfm.PacketFlightModelParser
+	tracks        map[*packetecs2.Entity]*flightTrack
+	ground        groundSyncReader
+	shells        groundShellReader
+	mpiOwners     map[uint64]*packetecs2.Entity
+	stores        map[uint32][]storeSample
+	launches      map[uint32][]storeLaunch
+	weapons       *flightWeapons
+	radars        flightRadarCatalog
+	loadouts      map[*packetecs2.Entity]map[uint32]string
+	loadoutEvents map[*packetecs2.Entity][]flightLoadoutEvent
+	seenShots     map[packetecs2.EntityID]bool
+	ecs           *packetecs2.PacketECSParser
+	deaths        []flightDeath
+	mission       missionPositionReader
+	output        *flightReplay
 }
 
 func readFlightTracks(dir, hashes string) (*flightReplay, error) {
@@ -125,17 +128,19 @@ func readFlightTracks(dir, hashes string) (*flightReplay, error) {
 	ecs := packetecs2.NewPacketECSParser(*components)
 	slots := &packetslot.PacketSlotParser{}
 	reader := flightReader{
-		matcher:      packet.NewParserMatcher([]packet.PacketParser{ecs, slots, &packetkill.PacketKillParser{ECS: &ecs.Mgr}}),
-		slots:        slots,
-		ecs:          ecs,
-		model:        packetfm.PacketFlightModelParser{ECS: &ecs.Mgr},
-		tracks:       make(map[*packetecs2.Entity]*flightTrack),
-		cameraOwners: make(map[uint64]*packetecs2.Entity),
-		stores:       make(map[uint32][]storeSample),
-		launches:     make(map[uint32][]storeLaunch),
-		loadouts:     make(map[*packetecs2.Entity]map[uint32]string),
-		mission:      newMissionPositionReader(),
-		output:       &flightReplay{Players: []flightPlayer{}, Aircraft: []*flightTrack{}, Stores: [][]storePoint{}, StoreInfo: []storeInfo{}},
+		matcher:       packet.NewParserMatcher([]packet.PacketParser{ecs, slots, &packetkill.PacketKillParser{ECS: &ecs.Mgr}}),
+		slots:         slots,
+		ecs:           ecs,
+		model:         packetfm.PacketFlightModelParser{ECS: &ecs.Mgr},
+		tracks:        make(map[*packetecs2.Entity]*flightTrack),
+		mpiOwners:     make(map[uint64]*packetecs2.Entity),
+		stores:        make(map[uint32][]storeSample),
+		launches:      make(map[uint32][]storeLaunch),
+		loadouts:      make(map[*packetecs2.Entity]map[uint32]string),
+		loadoutEvents: make(map[*packetecs2.Entity][]flightLoadoutEvent),
+		seenShots:     make(map[packetecs2.EntityID]bool),
+		mission:       newMissionPositionReader(),
+		output:        &flightReplay{Players: []flightPlayer{}, Aircraft: []*flightTrack{}, Stores: [][]storePoint{}, StoreInfo: []storeInfo{}},
 	}
 	reader.weapons = loadFlightWeapons()
 	reader.radars = flightRadarCatalog{
@@ -173,6 +178,11 @@ func readFlightTracks(dir, hashes string) (*flightReplay, error) {
 		if k, ok := knownPlayers[event.killer]; ok && reader.output.Players[k].Team != victim.Team {
 			killer := &reader.output.Players[k]
 			killer.Kills = append(killer.Kills, event.time)
+		}
+	}
+	for entity, track := range reader.tracks {
+		if track.Loadout != nil {
+			track.Loadout.applyEvents(reader.loadoutEvents[entity])
 		}
 	}
 	for _, tracks := range []*[]*flightTrack{&reader.output.Aircraft, &reader.output.Ground} {
@@ -268,6 +278,7 @@ func (r *flightReader) readPart(path string, part, last int) (map[string]any, er
 			r.readEvents(&pkt)
 			r.mission.read(&pkt)
 			r.readUnitView(&pkt)
+			r.readLoadoutReload(&pkt)
 			if r.output.BattleGroup == "tank" {
 				r.readGround(&pkt)
 			}
@@ -328,6 +339,9 @@ func (r *flightReader) readAircraft(pkt *packet.Packet) {
 			r.tracks[entity] = track
 			r.output.Aircraft = append(r.output.Aircraft, track)
 		}
+		if track.Loadout == nil && r.weapons != nil {
+			track.Loadout = r.weapons.initialLoadout(r.weaponSlots(entity, vehicle))
+		}
 		track.Points = appendFlightPoint(track.Points, pkt.CurrentTime, float64(data.PosX), float64(data.PosY), float64(data.PosZ), data.EulerBytes)
 		if r.radars.archive != nil {
 			r.readAircraftRadar(track, pkt.CurrentTime, data)
@@ -340,21 +354,10 @@ func (r *flightReader) readUnitView(pkt *packet.Packet) {
 	if err != nil || camera == nil || (!camera.LookValid && !camera.GunValid) {
 		return
 	}
-	// The MPI ID uses a different generation encoding from ECS. The upper
-	// bits index the same unit. Keep an established ID bound to its lifetime.
-	index := camera.EID >> 10
-	if index > packetecs2.ENTITY_INDEX_MASK {
+	_, track := r.flightUnitForMPI(camera.EID, pkt.CurrentTime)
+	if track == nil {
 		return
 	}
-	entity := r.ecs.Mgr.Entities[uint32(index)]
-	track := r.tracks[entity]
-	if track == nil || (track.Removed != 0 && pkt.CurrentTime >= track.Removed) {
-		return
-	}
-	if known := r.cameraOwners[camera.EID]; known != nil && known != entity {
-		return
-	}
-	r.cameraOwners[camera.EID] = entity
 	if camera.LookValid {
 		track.View = appendViewPoint(track.View, pkt.CurrentTime, camera.Possible_looking_ang)
 		if !track.Ground && camera.PositionValid {
@@ -364,6 +367,25 @@ func (r *flightReader) readUnitView(pkt *packet.Packet) {
 	if track.Ground && camera.GunValid {
 		track.Gun = appendViewPoint(track.Gun, pkt.CurrentTime, camera.Possible_gun_cirlce_ang)
 	}
+}
+
+func (r *flightReader) flightUnitForMPI(eid uint64, stamp uint32) (*packetecs2.Entity, *flightTrack) {
+	// The MPI ID uses a different generation encoding from ECS. The upper
+	// bits index the same unit. Keep an established ID bound to its lifetime.
+	index := eid >> 10
+	if index > packetecs2.ENTITY_INDEX_MASK {
+		return nil, nil
+	}
+	entity := r.ecs.Mgr.Entities[uint32(index)]
+	track := r.tracks[entity]
+	if track == nil || track.Removed != 0 && stamp >= track.Removed {
+		return nil, nil
+	}
+	if known := r.mpiOwners[eid]; known != nil && known != entity {
+		return nil, nil
+	}
+	r.mpiOwners[eid] = entity
+	return entity, track
 }
 
 func appendCameraPoint(points []flightCameraPoint, camera *packetcamera.CameraAnglesData) []flightCameraPoint {
@@ -513,13 +535,7 @@ func (r *flightReader) readRocket(message *packetecs2.Message, stamp uint32) {
 		info := storeInfo{Launcher: r.entityPlayer(owner), Aircraft: aircraft}
 		group := rocket.WeaponRef >> 16
 		if r.weapons != nil && (group == 3 || group == 7 || group == 8) {
-			loadout, cached := r.loadouts[owner]
-			if !cached {
-				if storage, ok := packetecs2.GetObjectData[packetecs2.UnitStorage](&owner.Data, "unit_storage__aircraft"); ok {
-					loadout = r.weapons.loadout(aircraft, storage.Raw)
-				}
-				r.loadouts[owner] = loadout
-			}
+			loadout := r.weaponSlots(owner, aircraft)
 			info.Model, info.Kind, info.ActiveRadar = r.weapons.missile(loadout[rocket.WeaponRef])
 		}
 		if template := r.ecs.TemplateDefs[message.Template]; template != nil && strings.Contains(template.Name, "+arh_shell") {
@@ -533,6 +549,12 @@ func (r *flightReader) readRocket(message *packetecs2.Message, stamp uint32) {
 			info.Kind = "radar"
 		}
 		id := packetecs2.EntityID(message.EID)
+		if info.Launcher != "" && (group == 3 || group == 7 || group == 8) && !r.seenShots[id] {
+			r.seenShots[id] = true
+			r.loadoutEvents[owner] = append(r.loadoutEvents[owner], flightLoadoutEvent{
+				time: stamp, ref: rocket.WeaponRef, model: info.Model,
+			})
+		}
 		r.launches[id.Index()] = append(r.launches[id.Index()], storeLaunch{info, stamp, uint32(id), rocket.Start})
 	}
 }

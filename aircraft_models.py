@@ -6,9 +6,10 @@ MIN_AIRCRAFT_RB = 13.7
 MAX_OBJ_BYTES = 2 * 1024 * 1024
 MAX_OBJ_VERTICES = 12000
 MAX_OBJ_TRIANGLES = 4000
+FAMILY_GROUP_SHADES = {"canopy": 0.56, "duct_shadow": 0.34, "nozzle": 0.72}
 
 
-def load_aircraft_obj(path):
+def load_aircraft_obj(path, *, group_shading=False):
     """Read OBJ geometry in meters with +X forward, +Y up and Z across the wings."""
     with path.open("rb") as source:
         data = source.read(MAX_OBJ_BYTES + 1)
@@ -17,10 +18,16 @@ def load_aircraft_obj(path):
 
     vertices = []
     triangles = []
+    shade = 1.0
+    double_sided = False
     for line in data.decode("utf-8-sig").splitlines():
         fields = line.partition("#")[0].split()
         if not fields:
             continue
+        if group_shading and fields[0] == "g":
+            group = fields[1] if len(fields) > 1 else ""
+            shade = FAMILY_GROUP_SHADES.get(group, 1.0)
+            double_sided = group == "fin"
         if fields[0] == "v":
             if len(fields) < 4 or len(vertices) == MAX_OBJ_VERTICES:
                 raise ValueError("invalid aircraft OBJ vertex list")
@@ -37,10 +44,10 @@ def load_aircraft_obj(path):
                 if index == 0 or not -len(vertices) <= index <= len(vertices):
                     raise ValueError("invalid aircraft OBJ face index")
                 polygon.append(index - 1 if index > 0 else len(vertices) + index)
-            triangles.extend((polygon[0], a, b) for a, b in zip(polygon[1:], polygon[2:]))
+            triangles.extend(((polygon[0], a, b), shade, double_sided) for a, b in zip(polygon[1:], polygon[2:]))
 
     faces = []
-    for triangle in triangles:
+    for triangle, shade, double_sided in triangles:
         a, b, c = (vertices[index] for index in triangle)
         ux, uy, uz = (b[i] - a[i] for i in range(3))
         vx, vy, vz = (c[i] - a[i] for i in range(3))
@@ -48,7 +55,8 @@ def load_aircraft_obj(path):
         normal_length = hypot(nx, ny, nz)
         if normal_length > 1e-9:
             light = (0.31 * nx + 0.91 * ny - 0.27 * nz) / normal_length
-            faces.append((triangle, round(0.61 + 0.39 * max(0, min(1, light)), 3)))
+            brightness = round(shade * (0.61 + 0.39 * max(0, min(1, light))), 3)
+            faces.append((triangle, brightness, True) if double_sided else (triangle, brightness))
     if not faces:
         raise ValueError("aircraft OBJ has no drawable faces")
     return {"vertices": vertices, "faces": faces, "radius": max(hypot(*point) for point in vertices)}
