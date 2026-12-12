@@ -20,7 +20,8 @@ from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from aircraft_models import MIN_AIRCRAFT_RB, load_aircraft_obj
-from flight_map_cache import FlightMapCache
+from flight_map_cache import FlightMapCache, building_cache_path
+from scripts.extract_flight_terrain import map_image_path
 
 ROOT = Path(__file__).resolve().parent
 DB = ROOT / "data" / "wtstat.sqlite3"
@@ -266,6 +267,12 @@ def flight_terrain_script():
                         headers={"Cache-Control": "no-cache"})
 
 
+@app.get("/flight-shells.js")
+def flight_shell_script():
+    return FileResponse(ROOT / "static" / "flight_shells.js", media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/flight-instruments.js")
 def flight_instruments_script():
     return FileResponse(ROOT / "static" / "flight_instruments.js", media_type="text/javascript",
@@ -284,9 +291,9 @@ def flight_map_asset(level):
     catalog = flight_map_catalog()
     if not re.fullmatch(r"[a-z0-9_]+", level) or level not in catalog.get("maps", {}):
         raise HTTPException(404, "此地图没有已标定的底图。")
-    local = REPLAY_MAP_IMAGES / f"{level}.webp"
-    if local.is_file():
-        return local
+    for local in (map_image_path(REPLAY_MAP_IMAGES, level), REPLAY_MAP_IMAGES / f"{level}.webp"):
+        if local.is_file():
+            return local
     bundled = ROOT / "vendor" / "WT-Plotter" / "resources" / "map_images" / f"{level}_map_thumb.png"
     if level not in catalog.get("local_images_only", ()) and bundled.is_file():
         return bundled
@@ -301,7 +308,9 @@ def flight_map_metadata(level: str, ground: bool = False):
     pending = False
     if ground and tactical_level in maps:
         pending = FLIGHT_MAP_CACHE.generating(tactical_level, catalog, ROOT, REPLAY_MAP_IMAGES)
-    tactical = ground and tactical_level in maps and (REPLAY_MAP_IMAGES / f"{tactical_level}.webp").is_file()
+    tactical = ground and tactical_level in maps and any(path.is_file() for path in (
+        map_image_path(REPLAY_MAP_IMAGES, tactical_level), REPLAY_MAP_IMAGES / f"{tactical_level}.webp",
+    ))
     if tactical:
         level = tactical_level
     elif not pending and level in maps:
@@ -313,15 +322,32 @@ def flight_map_metadata(level: str, ground: bool = False):
             return {"generating": True}
         raise
     high = asset.suffix == ".webp"
-    image = f"/flight-map/{level}?detail=high" if high else f"/flight-map/{level}"
+    image = f"/flight-map/{level}"
+    if high:
+        image += "?detail=tactical" if asset.name.endswith(".tactical.webp") else "?detail=high"
     metadata = {"bounds": maps[level], "image": image, "detail": "high" if high else "thumb"}
     if pending:
         metadata["generating"] = True
     if tactical:
         metadata["tactical"] = True
+        if building_cache_path(REPLAY_MAP_IMAGES, level).is_file():
+            metadata["buildings"] = f"/flight-map/{level}/buildings?v=2"
+        elif (REPLAY_MAP_IMAGES / f"{level}.buildings.json").is_file():
+            metadata["buildings"] = f"/flight-map/{level}/buildings?v=1"
     if (REPLAY_MAP_IMAGES / f"{level}.wth").is_file():
         metadata["heightmap"] = f"/flight-map/{level}/heightmap"
     return metadata
+
+
+@app.get("/flight-map/{level}/buildings")
+def flight_map_buildings(level: str):
+    flight_map_asset(level)
+    asset = building_cache_path(REPLAY_MAP_IMAGES, level)
+    if not asset.is_file():
+        asset = REPLAY_MAP_IMAGES / f"{level}.buildings.json"
+    if not asset.is_file():
+        raise HTTPException(404, "没有可用的建筑轮廓。")
+    return FileResponse(asset, media_type="application/json", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/flight-map/{level}/heightmap")

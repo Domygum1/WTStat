@@ -1,9 +1,53 @@
 package main
 
 import (
+	"encoding/binary"
 	"reflect"
 	"testing"
 )
+
+func TestReadCountermeasureCounts(t *testing.T) {
+	type entry struct {
+		launcher, ammo string
+		count          uint16
+	}
+	encode := func(entries ...entry) []byte {
+		payload := []byte{byte(len(entries))}
+		for _, item := range entries {
+			payload = append(payload, byte(len(item.launcher)))
+			payload = append(payload, item.launcher...)
+			payload = append(payload, byte(len(item.ammo)))
+			payload = append(payload, item.ammo...)
+			payload = binary.LittleEndian.AppendUint16(payload, item.count)
+			payload = append(payload, 0)
+		}
+		return append(binary.AppendUvarint(nil, uint64(len(payload)*8)), payload...)
+	}
+	const split = "countermeasure_large_split_launcher_jet"
+	mixed := encode(
+		entry{split, "", 7},
+		entry{split, "countermeasures_launcher_chaff_large", 15},
+		entry{"countermeasure_split_launcher_jet_maw_bol_pod", "maw_countermeasures_launcher_chaff", 260},
+		entry{"cannonM61A1", "", 510},
+	)
+	chaffOnly := encode(entry{"countermeasure_split_launcher_jet_only_chaff_large", "", 36})
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want *flightCountermeasureLoadout
+	}{
+		{"mixed dispensers", mixed, &flightCountermeasureLoadout{Flares: 7, Chaff: 275}},
+		{"zero flares", chaffOnly, &flightCountermeasureLoadout{Chaff: 36}},
+		{"unknown round", encode(entry{split, "unknown_ammo", 5}), nil},
+		{"truncated storage", mixed[:len(mixed)-1], nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := readCountermeasureCounts(tc.data); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestReadLauncherReload(t *testing.T) {
 	body := []byte{0xff, 0x0f, 0x01, 0x46, 0xd0, 0x07, 0x00, 0x06, 0x08, 0x00, 0x05, 0x00, 0x6c}

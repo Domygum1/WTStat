@@ -284,10 +284,14 @@ def export_raster(unpack, level, bounds, destination, method):
     return export_heights(heights, bounds, width, height, step_x, step_z, destination)
 
 
+def map_image_path(cache, name):
+    return cache / (f"{name}.tactical.webp" if name.endswith("_tankmap") else f"{name}.webp")
+
+
 def export_level(task):
     level, name, bounds, asset, reference, cache, ooz, unpack, step, images_only, missing_only, refresh_images = task
     destination = cache / f"{name}.wth"
-    image = destination.with_suffix(".webp")
+    image = map_image_path(cache, name)
     messages = []
     if refresh_images or not image.is_file():
         try:
@@ -297,6 +301,7 @@ def export_level(task):
                 width, height = export_map_texture(
                     level.resolve().parent.parent, asset, temporary,
                     lambda payload, size: decompress_oodle(ooz, payload, size, scratch), reference,
+                    tactical=name.endswith("_tankmap"),
                 )
                 temporary.replace(image)
                 messages.append(f"{name}: map image {width}x{height}")

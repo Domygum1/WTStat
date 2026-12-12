@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -15,7 +16,7 @@ from time import monotonic
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile
 
-from scripts.extract_flight_terrain import export_level, map_export_task
+from scripts.extract_flight_terrain import export_level, map_export_task, map_image_path
 
 
 LOGGER = logging.getLogger(__name__)
@@ -31,6 +32,10 @@ TOOLS = {
         "wt-unpack-v0.5.1-windows-x86_64/wt-unpack.exe",
     ),
 }
+
+
+def building_cache_path(cache, name):
+    return cache / f"{name}.buildings-v2.json"
 
 
 def steam_libraries():
@@ -79,7 +84,10 @@ class FlightMapCache:
         self.tool_failed_at = {}
 
     def generating(self, name, catalog, root, cache):
-        if all((cache / f"{name}.{suffix}").is_file() for suffix in ("webp", "wth")):
+        tool = root / "bin" / "wtstat_ground_buildings.exe"
+        need_buildings = name.startswith("avg_") and name.endswith("_tankmap") and tool.is_file()
+        if (map_image_path(cache, name).is_file() and (cache / f"{name}.wth").is_file()
+                and (not need_buildings or building_cache_path(cache, name).is_file())):
             return False
         with self.lock:
             key = cache, name
@@ -100,12 +108,33 @@ class FlightMapCache:
     def build(self, level, name, catalog, root, cache):
         try:
             cache.mkdir(parents=True, exist_ok=True)
-            decoder, unpack = (self.tool(tool, cache.parent / "map_tools") for tool in ("ooz", "wt-unpack"))
-            for result in export_level(map_export_task(level, name, catalog, root, cache, decoder, unpack)):
-                LOGGER.info("%s", result)
+            needs_height = not (cache / f"{name}.wth").is_file()
+            if needs_height or not map_image_path(cache, name).is_file():
+                decoder = self.tool("ooz", cache.parent / "map_tools")
+                unpack = self.tool("wt-unpack", cache.parent / "map_tools") if needs_height else None
+                for result in export_level(map_export_task(level, name, catalog, root, cache, decoder, unpack)):
+                    LOGGER.info("%s", result)
         except Exception:
             LOGGER.exception("Could not generate map %s", name)
+        if name.startswith("avg_") and name.endswith("_tankmap"):
+            try:
+                self.build_buildings(level, name, catalog["maps"][name], root, cache)
+            except (OSError, subprocess.SubprocessError):
+                LOGGER.exception("Could not read building placements for %s", name)
         return monotonic()
+
+    @staticmethod
+    def build_buildings(level, name, bounds, root, cache):
+        executable = root / "bin" / "wtstat_ground_buildings.exe"
+        destination = building_cache_path(cache, name)
+        if not executable.is_file() or destination.is_file():
+            return
+        with TemporaryDirectory(dir=cache) as scratch:
+            temporary = Path(scratch) / destination.name
+            subprocess.run([str(executable), str(level.parent.parent), str(level), str(temporary),
+                            *map(str, bounds)], check=True, timeout=90, capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            temporary.replace(destination)
 
     def tool(self, name, storage):
         variable, url, checksum, member = TOOLS[name]

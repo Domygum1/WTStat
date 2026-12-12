@@ -1,0 +1,11 @@
+[package]
+name = "wtstat_ground_buildings"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+wt-formats = "=0.1.0"
+wt-unpack = { git = "https://github.com/patodois/wt-unpack", rev = "36f334a038fbc1011a4e0516ed0a758b3879dfcc" }

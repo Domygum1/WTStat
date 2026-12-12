@@ -41,19 +41,21 @@ type flightCameraPoint [8]int64
 type groundAimPoint [4]int64
 
 type flightTrack struct {
-	PlayerUID  string                   `json:"uid"`
-	Vehicle    string                   `json:"vehicle"`
-	Ground     bool                     `json:"ground,omitempty"`
-	Points     []flightPoint            `json:"points"`
-	Destroyed  uint32                   `json:"destroyed_ms,omitempty"`
-	Removed    uint32                   `json:"removed_ms,omitempty"`
-	Radar      []flightRadarSample      `json:"radar,omitempty"`
-	RadarScope []flightRadarScopeSample `json:"radar_scope,omitempty"`
-	View       []flightViewPoint        `json:"view,omitempty"`
-	Camera     []flightCameraPoint      `json:"camera,omitempty"`
-	Gun        []flightViewPoint        `json:"gun,omitempty"`
-	Aim        []groundAimPoint         `json:"aim,omitempty"`
-	Loadout    *flightLoadout           `json:"loadout,omitempty"`
+	PlayerUID              string                       `json:"uid"`
+	Vehicle                string                       `json:"vehicle"`
+	Ground                 bool                         `json:"ground,omitempty"`
+	Points                 []flightPoint                `json:"points"`
+	Destroyed              uint32                       `json:"destroyed_ms,omitempty"`
+	Removed                uint32                       `json:"removed_ms,omitempty"`
+	Radar                  []flightRadarSample          `json:"radar,omitempty"`
+	RadarScope             []flightRadarScopeSample     `json:"radar_scope,omitempty"`
+	View                   []flightViewPoint            `json:"view,omitempty"`
+	Camera                 []flightCameraPoint          `json:"camera,omitempty"`
+	Gun                    []flightViewPoint            `json:"gun,omitempty"`
+	Aim                    []groundAimPoint             `json:"aim,omitempty"`
+	Loadout                *flightLoadout               `json:"loadout,omitempty"`
+	InitialCountermeasures *flightCountermeasureLoadout `json:"initial_countermeasures,omitempty"`
+	countermeasuresRead    bool
 }
 
 type flightPlayer struct {
@@ -66,42 +68,44 @@ type flightPlayer struct {
 }
 
 type flightReplay struct {
-	SessionID    string             `json:"sid"`
-	Map          string             `json:"map"`
-	Level        string             `json:"level"`
-	BattleGroup  string             `json:"battle_group"`
-	Duration     uint32             `json:"duration_ms"`
-	Players      []flightPlayer     `json:"players"`
-	Aircraft     []*flightTrack     `json:"aircraft"`
-	Ground       []*flightTrack     `json:"ground,omitempty"`
-	Shells       []groundShellPoint `json:"shells,omitempty"`
-	Stores       [][]storePoint     `json:"stores"`
-	StoreInfo    []storeInfo        `json:"store_info"`
-	Features     []missionFeature   `json:"features"`
-	FlightErrors int                `json:"flight_errors"`
-	GroundErrors int                `json:"ground_errors,omitempty"`
-	StoreErrors  int                `json:"store_errors"`
+	SessionID       string                 `json:"sid"`
+	Map             string                 `json:"map"`
+	Level           string                 `json:"level"`
+	BattleGroup     string                 `json:"battle_group"`
+	Duration        uint32                 `json:"duration_ms"`
+	Players         []flightPlayer         `json:"players"`
+	Aircraft        []*flightTrack         `json:"aircraft"`
+	Ground          []*flightTrack         `json:"ground,omitempty"`
+	Shells          []groundShellPoint     `json:"shells,omitempty"`
+	Countermeasures []flightCountermeasure `json:"countermeasures,omitempty"`
+	Stores          [][]storePoint         `json:"stores"`
+	StoreInfo       []storeInfo            `json:"store_info"`
+	Features        []missionFeature       `json:"features"`
+	FlightErrors    int                    `json:"flight_errors"`
+	GroundErrors    int                    `json:"ground_errors,omitempty"`
+	StoreErrors     int                    `json:"store_errors"`
 }
 
 type flightReader struct {
-	matcher       *packet.ParserMatcher
-	slots         *packetslot.PacketSlotParser
-	model         packetfm.PacketFlightModelParser
-	tracks        map[*packetecs2.Entity]*flightTrack
-	ground        groundSyncReader
-	shells        groundShellReader
-	mpiOwners     map[uint64]*packetecs2.Entity
-	stores        map[uint32][]storeSample
-	launches      map[uint32][]storeLaunch
-	weapons       *flightWeapons
-	radars        flightRadarCatalog
-	loadouts      map[*packetecs2.Entity]map[uint32]string
-	loadoutEvents map[*packetecs2.Entity][]flightLoadoutEvent
-	seenShots     map[packetecs2.EntityID]bool
-	ecs           *packetecs2.PacketECSParser
-	deaths        []flightDeath
-	mission       missionPositionReader
-	output        *flightReplay
+	matcher         *packet.ParserMatcher
+	slots           *packetslot.PacketSlotParser
+	model           packetfm.PacketFlightModelParser
+	tracks          map[*packetecs2.Entity]*flightTrack
+	ground          groundSyncReader
+	shells          groundShellReader
+	mpiOwners       map[uint64]*packetecs2.Entity
+	stores          map[uint32][]storeSample
+	launches        map[uint32][]storeLaunch
+	weapons         *flightWeapons
+	radars          flightRadarCatalog
+	loadouts        map[*packetecs2.Entity]map[uint32]string
+	loadoutEvents   map[*packetecs2.Entity][]flightLoadoutEvent
+	seenShots       map[packetecs2.EntityID]bool
+	countermeasures flightCountermeasureReader
+	ecs             *packetecs2.PacketECSParser
+	deaths          []flightDeath
+	mission         missionPositionReader
+	output          *flightReplay
 }
 
 func readFlightTracks(dir, hashes string) (*flightReplay, error) {
@@ -185,6 +189,7 @@ func readFlightTracks(dir, hashes string) (*flightReplay, error) {
 			track.Loadout.applyEvents(reader.loadoutEvents[entity])
 		}
 	}
+	reader.output.Countermeasures = reader.countermeasures.finish(knownPlayers)
 	for _, tracks := range []*[]*flightTrack{&reader.output.Aircraft, &reader.output.Ground} {
 		*tracks = slices.DeleteFunc(*tracks, func(track *flightTrack) bool {
 			_, known := knownPlayers[track.PlayerUID]
@@ -342,6 +347,12 @@ func (r *flightReader) readAircraft(pkt *packet.Packet) {
 		if track.Loadout == nil && r.weapons != nil {
 			track.Loadout = r.weapons.initialLoadout(r.weaponSlots(entity, vehicle))
 		}
+		if !track.countermeasuresRead {
+			if storage, ok := packetecs2.GetObjectData[packetecs2.UnitStorage](&entity.Data, "unit_storage__aircraft"); ok && len(storage.Raw) > 0 {
+				track.InitialCountermeasures = readInitialCountermeasures(storage.Raw)
+				track.countermeasuresRead = true
+			}
+		}
 		track.Points = appendFlightPoint(track.Points, pkt.CurrentTime, float64(data.PosX), float64(data.PosY), float64(data.PosZ), data.EulerBytes)
 		if r.radars.archive != nil {
 			r.readAircraftRadar(track, pkt.CurrentTime, data)
@@ -477,6 +488,7 @@ func (r *flightReader) entityPlayer(entity *packetecs2.Entity) string {
 }
 
 func (r *flightReader) readEvents(pkt *packet.Packet) {
+	r.countermeasures.readRemovals(pkt)
 	remove := func(entity *packetecs2.Entity) {
 		if track := r.tracks[entity]; track != nil && track.Removed == 0 {
 			track.Removed = pkt.CurrentTime
@@ -534,6 +546,9 @@ func (r *flightReader) readRocket(message *packetecs2.Message, stamp uint32) {
 		aircraft, _ := packetecs2.GetObjectData[string](&owner.Data, "unit__className")
 		info := storeInfo{Launcher: r.entityPlayer(owner), Aircraft: aircraft}
 		group := rocket.WeaponRef >> 16
+		if group == 14 && info.Launcher != "" {
+			r.countermeasures.add(message.EID, stamp, info.Launcher, rocket.Start)
+		}
 		if r.weapons != nil && (group == 3 || group == 7 || group == 8) {
 			loadout := r.weaponSlots(owner, aircraft)
 			info.Model, info.Kind, info.ActiveRadar = r.weapons.missile(loadout[rocket.WeaponRef])

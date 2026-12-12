@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/danet"
 	"github.com/maxsupermanhd/wrpl-inspector/v3/wrpl/idfieldserializer"
@@ -17,6 +18,81 @@ type flightLoadout struct {
 	Shots   []flightLoadoutShot `json:"shots,omitempty"`
 	Reloads []uint32            `json:"reloads_ms,omitempty"`
 	slots   map[uint32]*flightLoadoutSlot
+}
+
+type flightCountermeasureLoadout struct {
+	Flares int `json:"flares"`
+	Chaff  int `json:"chaff"`
+}
+
+func readInitialCountermeasures(raw []byte) *flightCountermeasureLoadout {
+	var counts *flightCountermeasureLoadout
+	reader := danet.NewBitReader(raw)
+	err := idfieldserializer.DeserializeIdFieldSerializer255(reader, func(field uint16, size uint32) error {
+		if field == 0x33 {
+			data, err := reader.ReadBits(int(size))
+			if err != nil {
+				return err
+			}
+			counts = readCountermeasureCounts(data)
+			return nil
+		}
+		return idfieldserializer.ErrSkipField
+	})
+	if err != nil {
+		return nil
+	}
+	return counts
+}
+
+func readCountermeasureCounts(data []byte) *flightCountermeasureLoadout {
+	// Aircraft storage field 0x33 starts with a bit length and a list of
+	// launcher names, selected ammunition, and initial quantities.
+	bits, header := binary.Uvarint(data)
+	if header <= 0 || bits != uint64(len(data)-header)*8 {
+		return nil
+	}
+	reader := danet.NewBitReader(data[header:])
+	entries, err := reader.ReadByte()
+	if err != nil {
+		return nil
+	}
+	var counts flightCountermeasureLoadout
+	hasCountermeasures := false
+	for range entries {
+		launcher, err := reader.ReadLenStr()
+		if err != nil {
+			return nil
+		}
+		ammo, err := reader.ReadLenStr()
+		if err != nil {
+			return nil
+		}
+		count, err := reader.ReadU16LE()
+		if err != nil {
+			return nil
+		}
+		if _, err := reader.ReadByte(); err != nil {
+			return nil
+		}
+		if !strings.HasPrefix(launcher, "countermeasure_") {
+			continue
+		}
+		hasCountermeasures = true
+		switch {
+		case strings.Contains(ammo, "_chaff"), ammo == "" && strings.Contains(launcher, "_only_chaff"):
+			counts.Chaff += int(count)
+		case strings.Contains(ammo, "_flare"), ammo == "" && strings.Contains(launcher, "_split_"):
+			// The default round of a split flare/chaff dispenser is a flare.
+			counts.Flares += int(count)
+		case count != 0:
+			return nil
+		}
+	}
+	if !hasCountermeasures {
+		return nil
+	}
+	return &counts
 }
 
 type flightLoadoutItem struct {

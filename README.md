@@ -52,13 +52,17 @@
 
 运行 `python -m scripts.audit_aircraft_models "C:\Games\WarThunder"` 可以核对这一批载机在本机游戏安装里的模型资源名称。结果写入 `cache/aircraft_models/audit.csv`，扫描只读资源包索引。`cache/` 已从 Git 排除。
 
-点一下 3D 画面后，按住 W／S 可沿视线推近或拉远，A／D 横移，Shift 上升，Ctrl 下降。手动移动会退出跟随，暂停播放时也可移动。摄像机最低停在当前位置地表上方 2 米。拖动鼠标或按方向键可以旋转视角，俯仰可越过地平线。
+点一下 3D 画面后，W／S 按镜头朝向在 XZ 平面前进或后退，A／D 在同一平面横移，Shift 和 Ctrl 沿 Y 轴升降。自由视角可以穿过地形并移动到地表以下。滚轮和「±」调整缩放。手动移动会退出跟随，暂停播放时也可移动。拖动鼠标或按方向键可以旋转视角，俯仰可越过地平线。
 
 播放时优先使用本地服务器回放，按需获取缺失的分段。页面显示有轨迹的玩家人数，断开的坐标段会保留间隔。
 
 地形底图按关卡定义的 `mapCoord0` / `mapCoord1` 四至绘制，左上对应最小 X、最大 Z，轨迹和标记使用同一世界坐标投影。地图目录见 `static/flight_map_bounds.json`。本地 `cache/flight_maps/` 中有对应高清图时优先显示，否则使用 WT-Plotter 随附且已校验取景范围的地图。机场跑道端点和轰炸区、占领区、补给区、离场区的位置来自该场回放，地图层可以单独开关。
 
 第一次打开某张回放地图时，WTStat 会在后台从本机游戏目录生成缺少的高清底图和 3D 地形。它会检查常见安装路径和 Steam 库，包括位于其他磁盘的库。自定义安装位置可在启动 WTStat 前设置 `WTSTAT_GAME_DIR`，指向包含 `levels` 文件夹的游戏目录。生成期间可以照常播放和拖动时间条，生成完成后会自动加载。
+
+陆战使用本机可用的原生战术地图贴图，轻度锐化后无损缓存。「建筑轮廓」显示关卡中的静态建筑包围盒，2D 使用占地轮廓，3D 使用简化体块。浏览器从 `cache/flight_maps/` 读取这些本地生成的数据。Windows 建筑解析器可用 `cargo build --release --locked --manifest-path scripts/ground_buildings/Cargo.toml` 重建，然后将生成的 `wtstat_ground_buildings.exe` 放到 `bin/`。
+
+陆战的虚线炮线从出膛位置延伸到用地形和建筑轮廓推算的交点，约保留 3.5 秒。缺少可用的交点时，仍可看到炮口的短发射段。
 
 64 位 Windows 首次生成地图时会从官方 GitHub Release 下载固定版本的 `ooz` 和 `wt-unpack`，校验 SHA‑256 后保存到 `cache/map_tools/`。已有解码工具时，可通过 `WTSTAT_OOZ` 和 `WTSTAT_WT_UNPACK` 指定可执行文件路径。生成的 WebP 底图和 `.wth` 高度网格保存在 `cache/flight_maps/`，下次直接读取。两个缓存目录都在 Git 忽略范围内，换电脑时可以复制地图缓存，也可以按需重新生成。
 

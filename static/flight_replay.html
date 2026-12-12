@@ -139,7 +139,12 @@
             <label><input id="trails" type="checkbox" checked>航迹尾线</label>
             <label><input id="labels" type="checkbox">玩家名</label>
             <label id="miniMapOption" hidden><input id="showMiniMap" type="checkbox" checked>2D 小地图</label>
-            <label id="storeOption" class="store"><input id="stores" type="checkbox" checked><span id="storeLabel">导弹／火箭</span></label>
+            <label id="storeOption" class="store"><span id="storeLabel">导弹／火箭</span>
+              <select id="storeMode"><option value="all">所有玩家</option><option value="selected">选中玩家</option><option value="off">不显示</option></select>
+            </label>
+            <label id="countermeasureOption" title="放大后显示。深红色为热诱弹释放点，灰色为箔条释放点" hidden>干扰弹
+              <select id="countermeasureMode"><option value="all">所有玩家</option><option value="selected">选中玩家</option><option value="off">不显示</option></select>
+            </label>
             <span id="storeLegend" class="store-legend" hidden><span class="store-type store-radar">● 雷达</span><span class="store-type store-ir">◆ 红外</span><span class="store-type store-optical">▲ 光学</span><span class="store-type">▪ 未分类</span></span>
             <label id="lockOption" hidden title="按雷达导引头记录的位置匹配玩家"><input id="lockLines" type="checkbox" checked>TRK 锁定线</label>
             <span id="airRadarOption" class="radar-options" hidden>
@@ -153,8 +158,9 @@
             <label id="groundAimOption" class="radar-options" hidden>准星射线
               <select id="groundAimMode"><option value="all">所有玩家</option><option value="selected">选中玩家</option><option value="off" selected>关闭</option></select>
             </label>
-            <label id="shellOption" title="按回放中的出膛坐标和初速绘制短发射段" hidden><input id="shells" type="checkbox" checked>炮弹发射示意</label>
+            <label id="shellOption" title="虚线从炮口延伸到地形或建筑轮廓的推算交点，落点后保留约 3.5 秒" hidden><input id="shells" type="checkbox" checked>炮线（落点估算）</label>
             <label id="backgroundOption" hidden><input id="background" type="checkbox" checked>地形底图</label>
+            <label id="buildingOption" title="本机地图里的静态建筑轮廓" hidden><input id="buildings" type="checkbox" checked>建筑轮廓</label>
             <label id="airfieldOption" hidden><input id="airfields" type="checkbox" checked>机场</label>
             <label id="zoneOption" hidden><input id="zones" type="checkbox" checked>战区</label>
             <span id="pilotInstrumentOptions" class="radar-options" hidden>
@@ -173,6 +179,7 @@
           <section id="loadoutPanel" class="loadout" aria-labelledby="loadoutHeading" hidden>
             <header><strong id="loadoutHeading">剩余挂载</strong><span id="loadoutPilot"></span><span>导弹／火箭</span></header>
             <ul id="loadoutItems"></ul>
+            <p>出击干扰弹 · 热诱弹 <strong id="loadoutInitialFlares">—</strong> · 箔条 <strong id="loadoutInitialChaff">—</strong></p>
             <p id="loadoutStatus"></p>
           </section>
           <dl id="storeDetails" class="store-details mono" hidden>
@@ -194,6 +201,7 @@
   </main>
   <script src="/flight-terrain.js"></script>
   <script src="/flight-instruments.js"></script>
+  <script src="/flight-shells.js"></script>
   <script>
     const $ = id => document.getElementById(id);
     const session = decodeURIComponent(location.pathname.split('/').pop());
@@ -255,7 +263,7 @@
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
     const maxPitch = 89 * Math.PI / 180;
     const maxOrbitZoom = 4096;
-    const cameraGroundClearance = 2;
+    const countermeasureViewSpan = 1200;
     const cameraNear = .35;
     const cameraHalfFov = 26 * Math.PI / 180;
     const viewMaxGap = 400;
@@ -268,6 +276,7 @@
     let miniDrag = null, miniMarkers = [];
     let viewMode = '2d', orbitProjection;
     let terrainRenderer, raisedTerrain = false;
+    let shellPath = flightShells.estimator(null);
     let previousCameraFrame = null;
     let radarBlinkTimer = 0;
     let showAircraftModels = true;
@@ -339,8 +348,6 @@
           if (view) [orbit.yaw, orbit.pitch] = view;
         }
       }
-      const surface = basemap?.heightfield?.heightAt(orbit.x, orbit.z) ?? 0;
-      orbit.y = Math.max(orbit.y, surface + cameraGroundClearance);
       updateViewHint(followed, view);
       const sinYaw = Math.sin(orbit.yaw), cosYaw = Math.cos(orbit.yaw);
       const sinPitch = Math.sin(orbit.pitch), cosPitch = Math.cos(orbit.pitch);
@@ -379,11 +386,9 @@
         axes = viewAxes(Math.sin(yaw), Math.cos(yaw), Math.sin(pitch), Math.cos(pitch));
         offset = axes.away.map((value, axis) => -20 * value + (axis === 1 ? 3 : 0));
       }
-      const x = followed.x + offset[0], z = followed.z + offset[2];
-      const surface = basemap?.heightfield?.heightAt(x, z) ?? 0;
-      const y = Math.max(followed.y + offset[1], surface + cameraGroundClearance);
+      const origin = [followed.x + offset[0], followed.y + offset[1], followed.z + offset[2]];
       updateViewHint(followed, view, sample);
-      return {...axes, origin: [x, y, z], near: cameraNear,
+      return {...axes, origin, near: cameraNear,
         factor: height / (2 * Math.tan(cameraHalfFov)) * pilotZoom};
     }
 
@@ -716,6 +721,48 @@
       return raisedTerrain ? basemap.heightfield.heightAt(x, z) ?? 0 : 0;
     }
 
+    function drawBuildings(factor) {
+      if (!$('buildings').checked || !basemap?.buildings?.length || factor < .08) return;
+      const flat = viewMode === '2d';
+      const faces = [];
+      for (const box of basemap.buildings) {
+        const roof = projectPolygon(box.slice(4), factor);
+        if (roof.length < 3) continue;
+        const xs = roof.map(point => point[0]), ys = roof.map(point => point[1]);
+        const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
+        if (right < 0 || left > width || bottom < 0 || top > height ||
+            Math.max(right - left, bottom - top) < 2) continue;
+        if (flat) {
+          faces.push({polygon: roof, color: '#d7cec06b'});
+          continue;
+        }
+        for (const [indices, color] of [
+          [[0, 1, 5, 4], '#6d645b'], [[1, 2, 6, 5], '#8a7c6b'],
+          [[2, 3, 7, 6], '#6d645b'], [[3, 0, 4, 7], '#8a7c6b'], [[4, 5, 6, 7], '#beb2a1'],
+        ]) {
+          const corners = indices.map(index => box[index]);
+          const polygon = indices[0] === 4 ? roof : projectPolygon(corners, factor);
+          if (polygon.length < 3) continue;
+          const depth = corners.reduce((sum, p) => sum + p.reduce((n, coordinate, i) => n + coordinate * orbitProjection.away[i], 0), 0) / 4;
+          faces.push({polygon, color, depth});
+        }
+      }
+      if (!flat) faces.sort((a, b) => b.depth - a.depth);
+      ctx.save();
+      ctx.strokeStyle = '#2c251fa0';
+      ctx.lineWidth = flat ? .65 : .5;
+      for (const {polygon, color} of faces) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(...polygon[0]);
+        for (const point of polygon.slice(1)) ctx.lineTo(...point);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     function label(text, x, y, fill) {
       ctx.fillStyle = fill;
       ctx.strokeStyle = '#101923';
@@ -898,20 +945,37 @@
     function drawGroundShells(factor) {
       const shells = replay.shells;
       if (!shells?.length || !$('shells').checked) return;
-      const first = countAt(shells, time - 460, shot => shot[0]);
+      const first = countAt(shells, time - flightShells.maxFlight * 1000 - flightShells.holdMs, shot => shot[0]);
       const end = countAt(shells, time, shot => shot[0]);
       ctx.save();
       ctx.strokeStyle = '#ffd5a1';
       ctx.lineWidth = 1.6;
       for (let i = first; i < end; i++) {
-        const [stamp, x, y, z, vx, vy, vz] = shells[i];
-        const elapsed = Math.min(.14, (time - stamp) / 1000);
-        const tail = Math.max(0, elapsed - .065);
-        ctx.globalAlpha = Math.min(1, (460 - (time - stamp)) / 250);
+        const shot = shells[i];
+        const {seconds, impact} = shellPath(shot);
+        const age = (time - shot[0]) / 1000;
+        const remaining = flightShells.holdMs / 1000 + seconds - age;
+        if (remaining <= 0 || age <= 0) continue;
+        const elapsed = Math.min(seconds, age);
+        ctx.globalAlpha = Math.min(1, remaining / 1.4);
+        ctx.setLineDash(impact ? [6, 3] : []);
         ctx.beginPath();
-        ctx.moveTo(...project(x + vx * tail, y + vy * tail, z + vz * tail, factor));
-        ctx.lineTo(...project(x + vx * elapsed, y + vy * elapsed, z + vz * elapsed, factor));
+        const segments = viewMode === '2d' ? 1 : Math.max(1, Math.ceil(elapsed / .16));
+        let previous = shot.slice(1, 4);
+        for (let j = 1; j <= segments; j++) {
+          const next = flightShells.position(shot, elapsed * j / segments);
+          drawWorldLine(previous, next, factor);
+          previous = next;
+        }
         ctx.stroke();
+        if (impact && age >= seconds) {
+          const [x, y] = project(...previous, factor);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       }
       ctx.restore();
     }
@@ -1098,27 +1162,33 @@
       ctx.restore();
     }
 
-    function collectStores(includeRwr) {
-      const stores = [];
-      const showStores = $('stores').checked;
-      if (!showStores && !includeRwr) return stores;
+    function collectStores(mode, includeRwr) {
+      const stores = [], rwrStores = [];
+      const launcher = mode === 'selected' ? focusedPilot : null;
+      if (mode !== 'all' && !launcher && !includeRwr) return {stores, rwrStores};
       const showLocks = $('lockLines').checked;
       for (const [index, points] of replay.stores.entries()) {
         const info = replay.store_info[index] || {};
-        if (!showStores && !info.active_radar) continue;
+        const show = mode === 'all' || (launcher && info.launcher_uid === launcher);
+        const trackForRwr = includeRwr && info.active_radar;
+        if (!show && !trackForRwr) continue;
         const p = pointAt(points, time, storeLimits);
         if (!p) continue;
         const uid = `store:${index}`;
         const [at, , , , speed, seeker, lostFor, distance, load, ...estimate] = points[p.index];
-        const targetUID = seeker === 1 && lostFor === 0 && (showLocks || uid === selected || (includeRwr && info.active_radar))
+        const targetUID = seeker === 1 && lostFor === 0 && (trackForRwr || (show && (showLocks || uid === selected)))
           ? lockTarget(replay.aircraft, at, estimate, info.launcher_uid) : null;
         const kind = info.kind || 'unknown';
         const name = info.model_name || info.model || '型号未知';
         const point = {...p, ...info, kind, name, speed, seeker, lostFor, distance, load, targetUID};
-        if (showStores) visibleObjects.set(uid, point);
-        stores.push({uid, points, point});
+        const store = {uid, points, point};
+        if (show) {
+          visibleObjects.set(uid, point);
+          stores.push(store);
+        }
+        if (trackForRwr) rwrStores.push(store);
       }
-      return stores;
+      return {stores, rwrStores};
     }
 
     function drawStoreLinks(stores, factor) {
@@ -1192,8 +1262,8 @@
         orbitAxes();
       } else grid(factor);
       const includeRwr = perspective && $('showRwrInstrument').checked;
-      const storeData = collectStores(includeRwr);
-      const stores = $('stores').checked ? storeData : [];
+      const storeMode = $('storeMode').value;
+      const {stores, rwrStores} = collectStores(storeMode, includeRwr);
       drawOverlays(stores, factor);
       if (is3D) {
         const modelScale = showAircraftModels
@@ -1214,10 +1284,10 @@
         drawFlatObjects(aircraft, stores, factor);
       }
       if (is3D && !$('miniMap').hidden) drawMiniMap(aircraft, stores);
-      drawPilotInstruments(storeData);
+      drawPilotInstruments(rwrStores);
       $('blueCount').lastElementChild.textContent = `蓝队 ${teamCounts[1]}`;
       $('redCount').lastElementChild.textContent = `红队 ${teamCounts[2]}`;
-      $('storeLabel').textContent = $('stores').checked ? `导弹／火箭 ${stores.length}` : '导弹／火箭';
+      $('storeLabel').textContent = storeMode === 'off' ? '导弹／火箭' : `导弹／火箭 ${stores.length}`;
       for (const [uid, pilot] of pilots) {
         const point = active.get(uid);
         pilot.button.classList.toggle('active', Boolean(point && !point.destroyed));
@@ -1234,11 +1304,45 @@
     }
 
     function drawOverlays(stores, factor) {
+      drawBuildings(factor);
       replay.features.forEach((feature, index) => drawFeature(feature, index, factor));
       drawRadarLinks(factor, $('airRadarMode').value);
       drawGroundAim(factor);
       drawGroundShells(factor);
       drawStoreLinks(stores, factor);
+      drawCountermeasures(factor);
+    }
+
+    function drawCountermeasures(factor) {
+      const points = replay.countermeasures;
+      const mode = $('countermeasureMode').value;
+      if (!points?.length || mode === 'off' || (mode === 'selected' && !focusedPilot)) return;
+      const perspective = viewMode === '3d' && orbitProjection.origin;
+      const minScale = Math.min(width, height) / countermeasureViewSpan;
+      if (!perspective && factor < minScale) return;
+      const maxDistance = Math.min(countermeasureViewSpan / 2, factor / minScale);
+      // The supported classes have observed lifetimes of at most 20.4 seconds.
+      const first = countAt(points, time - 21000, point => point.time_ms);
+      const end = countAt(points, time, point => point.time_ms);
+      ctx.save();
+      for (let i = first; i < end; i++) {
+        const point = points[i];
+        if (point.end_ms <= time || (mode === 'selected' && point.uid !== focusedPilot)) continue;
+        const cameraPoint = perspective ? cameraSpace(point.position) : null;
+        if (cameraPoint && (cameraPoint[2] < cameraNear || Math.hypot(...cameraPoint) > maxDistance)) continue;
+        const [x, y] = cameraPoint ? perspectiveScreen(cameraPoint, factor) : project(...point.position, factor);
+        const depth = cameraPoint?.[2] ?? 1;
+        const radius = Math.min(26, Math.max(16, 2.2 * factor / depth));
+        if (!Number.isFinite(x) || !Number.isFinite(y) || x < -radius || x > width + radius || y < -radius || y > height + radius) continue;
+        ctx.fillStyle = point.kind === 'flare' ? '#a23a35' : '#a9acaf';
+        ctx.strokeStyle = '#16191e';
+        ctx.lineWidth = .6;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     function drawFlatObjects(aircraft, stores, factor) {
@@ -1441,6 +1545,10 @@
       if ($('loadoutPanel').hidden) return;
       setText($('loadoutPilot'), pilot.name);
       const loadout = track?.loadout;
+      const countermeasures = track?.initial_countermeasures;
+      const unknownCount = track ? '未知' : '—';
+      setText($('loadoutInitialFlares'), String(countermeasures?.flares ?? unknownCount));
+      setText($('loadoutInitialChaff'), String(countermeasures?.chaff ?? unknownCount));
       const remaining = new Map();
       const unknownGroups = new Set();
       if (loadout && !destroyed) {
@@ -1601,7 +1709,7 @@
 
     function zoomFlat(multiplier, x, y, w, h, padding) {
       const old = scale(w, h, padding);
-      zoom = Math.max(1, Math.min(32, zoom * multiplier));
+      zoom = Math.max(1, Math.min(128, zoom * multiplier));
       const next = scale(w, h, padding);
       originX += (x - w / 2) * (1 / old - 1 / next);
       originZ -= (y - h / 2) * (1 / old - 1 / next);
@@ -1632,22 +1740,16 @@
       const length = Math.hypot(forward, strafe, climb);
       if (!length || !elapsed || !orbitProjection?.factor) return false;
 
-      const pixels = 240 * elapsed / (1000 * length);
-      const distance = pixels / orbitProjection.factor;
-      const previousZoom = orbit.zoom;
-      // In the orthographic view, show forward/backward travel by changing
-      // the scale around the same viewing axis.
-      if (forward) scaleOrbit(Math.exp(forward * pixels / height));
-      if (!strafe && !climb && orbit.zoom === previousZoom) return false;
+      const distance = 240 * elapsed / (1000 * length * orbitProjection.factor);
       if (orbit.following) {
         orbit.following = false;
         orbit.followView = false;
         updateFollowControl();
       }
-      const [rightX, , rightZ] = orbitProjection.right;
-      orbit.x += strafe * rightX * distance;
+      const sinYaw = Math.sin(orbit.yaw), cosYaw = Math.cos(orbit.yaw);
+      orbit.x += (forward * sinYaw + strafe * cosYaw) * distance;
+      orbit.z += (forward * cosYaw - strafe * sinYaw) * distance;
       orbit.y += climb * distance;
-      orbit.z += strafe * rightZ * distance;
       return true;
     }
 
@@ -1661,8 +1763,8 @@
       let hint = orbit.following && !followed ? '等待所选玩家的坐标'
         : usesPilotCamera() ? (sample ? '玩家视角 · 滚轮缩放 · 拖动退出' : '镜头位置缺少记录 · 使用模拟跟拍')
         : orbit.followView ? (view ? '跟随玩家视角 · 拖动可手动旋转' : '此时没有玩家视角记录')
-        : document.activeElement === canvas ? 'W/S 前后 · A/D 横移 · Shift 上升 · Ctrl 下降'
-        : '点画面后用 W/S 前后 · A/D 横移 · Shift/Ctrl 升降';
+        : document.activeElement === canvas ? 'WASD 水平移动 · Shift 上升 · Ctrl 下降'
+        : '点画面后用 WASD 水平移动 · Shift/Ctrl 升降';
       if (usesPilotCamera() && followed && !followed.ground) {
         const model = localAircraftModels.get(followed.track.vehicle);
         hint += model ? ' · 本地机模' : model === null ? ' · 正在读取机模' : ' · 通用机模';
@@ -1686,7 +1788,7 @@
         $('aircraftOptions').hidden = true;
         clearCameraKeys();
       }
-      canvas.setAttribute('aria-label', is3D ? '战场三维视图，方向键旋转，W/S 前进后退，A/D 横移，Shift 上升，Ctrl 下降' : '战场俯视图');
+      canvas.setAttribute('aria-label', is3D ? '战场三维视图，方向键旋转，WASD 水平移动，Shift 上升，Ctrl 下降' : '战场俯视图');
       if (is3D) canvas.focus({preventScroll: true});
       draw();
     }
@@ -1836,7 +1938,7 @@
       $('airRadarOption').hidden = !data.aircraft.some(track => track.radar?.length);
       $('groundAimOption').hidden = !groundTracks.some(track => track.aim?.length);
       $('shellOption').hidden = !data.shells?.length;
-      $('stores').checked = data.stores.length > 0;
+      $('countermeasureOption').hidden = !data.countermeasures?.length;
       $('airfieldOption').hidden = !data.features.some(f => f.kind.endsWith('airfield'));
       $('zoneOption').hidden = !data.features.some(f => !f.kind.endsWith('airfield'));
       $('loading').hidden = true;
@@ -1853,7 +1955,9 @@
       terrainRenderer?.destroy();
       terrainRenderer = undefined;
       basemap = terrain;
+      shellPath = flightShells.estimator(terrain?.heightfield, terrain?.buildings);
       $('backgroundOption').hidden = !basemap;
+      $('buildingOption').hidden = !basemap?.buildings?.length;
     }
 
     async function terrainMetadata(level, ground) {
@@ -1874,10 +1978,12 @@
           if (!result.ok) return null;
           return flightTerrain.parse(await result.arrayBuffer(), terrain.bounds);
         }).catch(() => null) : null;
+        const buildings = terrain.buildings ? fetch(terrain.buildings).then(result =>
+          result.ok ? result.json() : []).catch(() => []) : [];
         const image = new Image();
         image.src = terrain.image;
         await image.decode();
-        return {...terrain, image, heightfield: await heightfield};
+        return {...terrain, image, heightfield: await heightfield, buildings: await buildings};
       } catch {
         return null;
       }
@@ -1935,12 +2041,13 @@
       previousFrame = null;
       seek(time + (event.key === 'ArrowLeft' ? -1000 : 1000));
     });
-    for (const id of ['labels', 'trails', 'stores', 'lockLines', 'background', 'airfields', 'zones', 'shells']) $(id).onchange = draw;
+    for (const id of ['labels', 'trails', 'storeMode', 'lockLines', 'background', 'buildings', 'airfields', 'zones', 'shells']) $(id).onchange = draw;
     $('airRadarMode').onchange = () => {
       $('airRadarLegend').hidden = $('airRadarMode').value === 'off';
       draw();
     };
     $('groundAimMode').onchange = draw;
+    $('countermeasureMode').onchange = draw;
     $('showRadarInstrument').onchange = draw;
     $('showRwrInstrument').onchange = draw;
     $('zoomIn').onclick = () => zoomView(1.4);

@@ -6,6 +6,7 @@ __pycache__/
 .ruff_cache/
 cache/
 work/
+scripts/ground_buildings/target/
 data/*
 !data/wiki_vehicles.csv
 !data/missile_names.csv
