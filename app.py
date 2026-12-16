@@ -93,7 +93,7 @@ def sync_bundled_wiki() -> None:
         connection.execute("DELETE FROM wiki_vehicles")
         connection.executemany(
             f"INSERT INTO wiki_vehicles ({','.join(fields)}) VALUES ({','.join('?' for _ in fields)})",
-            ([row[field] for field in fields] for row in rows),
+            ([row[field] or None for field in fields] for row in rows),
         )
         connection.execute("CREATE INDEX IF NOT EXISTS idx_wiki_vehicles_name ON wiki_vehicles(name)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_wiki_vehicles_category ON wiki_vehicles(category)")

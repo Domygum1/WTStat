@@ -18,12 +18,17 @@ class WikiSnapshotTest(unittest.TestCase):
                 app.sync_bundled_wiki()
                 with closing(app.db()) as connection:
                     count = connection.execute("SELECT COUNT(*) FROM wiki_vehicles").fetchone()[0]
-                    self.assertGreaterEqual(count, 3256)
+                    self.assertGreaterEqual(count, 3333)
                     connection.execute("UPDATE wiki_vehicles SET br_rb=14.7 "
                                        "WHERE vehicle_id='ef_2000a_aesa'")
                     connection.commit()
                 app.sync_bundled_wiki()
                 self.assertEqual(app.wiki_catalog()["ef_2000a_aesa"]["br_rb"], 15.0)
+                catalog = app.wiki_catalog()
+                self.assertEqual(app.vehicle("j_35")["name"], "J-35")
+                self.assertEqual(catalog["j_35"]["br_rb"], 15.0)
+                self.assertEqual(catalog["j_35"]["br_ground_rb"], 14.0)
+                self.assertIsNone(catalog["cn_vn_20"]["br_ground_rb"])
                 self.assertEqual(app.mrank_to_br(36), 13.0)
                 self.assertEqual(app.mrank_to_br(38), 13.7)
                 self.assertEqual(app.mrank_to_br(39), 14.0)

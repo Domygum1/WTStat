@@ -92,7 +92,7 @@
 
 ## Wiki 载具资料表
 
-`wiki_vehicles` SQLite 表和 `data/wiki_vehicles.csv` 收录官方 Wiki 当前 sitemap 的全部 3,295 个载具。字段包括名称、内部代码、分类、`vehicle_role`（Wiki 的游戏角色）、所属科技树、Wiki 的 Operator（游戏显示的现实所属国）以及 BR。Wiki 的游戏角色包括 Fighter、Strike aircraft、SPAA、Medium tank 等；它把 M1A2 一类现实中的主战坦克归为 Medium tank，因此本表沿用 Wiki 原词，不推断“主战坦克”。`br_ab`、`br_rb`、`br_sb` 是该分类的街机、历史、全真权重；飞机的这三列是空战，另有 `br_ground_rb`、`br_ground_sb` 表示飞机用于陆战时的权重。其他分类没有额外陆战列；Wiki 不提供的值为空。注意 Operator 与科技树可能不同，例如荷兰 F-16AM 属于法国科技树。
+`wiki_vehicles` SQLite 表和 `data/wiki_vehicles.csv` 收录 2026 年 12 月 16 日官方 Wiki 站点地图中的全部 3,333 个载具。字段包括名称、内部代码、分类、`vehicle_role`（Wiki 的游戏角色）、所属科技树、Wiki 的 Operator（游戏显示的现实所属国）以及 BR。Wiki 的游戏角色包括 Fighter、Strike aircraft、SPAA、Medium tank 等；它把 M1A2 一类现实中的主战坦克归为 Medium tank，因此本表沿用 Wiki 原词，不推断“主战坦克”。`br_ab`、`br_rb`、`br_sb` 是该分类的街机、历史、全真权重；飞机的这三列是空战，另有 `br_ground_rb`、`br_ground_sb` 表示飞机用于陆战时的权重。其他分类没有额外陆战列；Wiki 不提供的值为空。注意 Operator 与科技树可能不同，例如荷兰 F-16AM 属于法国科技树。
 
 更新资料：运行 `.venv\Scripts\python.exe scripts\update_wiki_vehicles.py`。程序只读取 Wiki 的五个公开分类页及一个 sitemap；24 小时内复用保存在 `cache/wiki/` 的页面。`--refresh` 强制获取新页面，`--offline` 仅凭缓存重建表格。仓库附带的 CSV 会在程序启动时同步到本地 SQLite，供载具名称、类别与资料页使用；对局权重取自 Replay，不会因 Wiki 表更新而改变。
 
