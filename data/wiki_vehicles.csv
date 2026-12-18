@@ -214,12 +214,12 @@ d_520_france,D.520,aviation,Fighter,france,France,France,"[""France""]",3.0,3.0,
 d_521,▄D.521,aviation,Fighter,britain,Great Britain,France,"[""France""]",3.3,3.0,2.7,3.0,2.7,https://wiki.warthunder.com/unit/d_521,2026-12-16T17:00:03+00:00
 e7k2,E7K2,aviation,Bomber,japan,Japan,Japan,"[""Japan""]",,,,,,https://wiki.warthunder.com/unit/e7k2,2026-12-16T17:00:03+00:00
 e8n2,E8N2,aviation,Bomber,japan,Japan,Japan,"[""Japan""]",,,,,,https://wiki.warthunder.com/unit/e8n2,2026-12-16T17:00:03+00:00
-ef_2000a,F-2000A,aviation,Fighter,italy,Italy,Italy,"[""Italy""]",14.7,14.7,14.7,14.0,13.0,https://wiki.warthunder.com/unit/ef_2000a,2026-12-16T17:00:03+00:00
-ef_2000a_aesa,F-2000A (AESA),aviation,Fighter,italy,Italy,Italy,"[""Italy""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/ef_2000a_aesa,2026-12-16T17:00:03+00:00
-ef_2000_aesa,◄EF-2000 (AESA),aviation,Fighter,germany,Germany,FRG,"[""FRG""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/ef_2000_aesa,2026-12-16T17:00:03+00:00
-ef_2000_block_10,◄EF-2000,aviation,Fighter,germany,Germany,FRG,"[""FRG""]",14.7,14.7,14.7,14.0,13.0,https://wiki.warthunder.com/unit/ef_2000_block_10,2026-12-16T17:00:03+00:00
-ef_2000_fgr4,Typhoon FGR.4,aviation,Fighter,britain,Great Britain,Great Britain,"[""Great Britain""]",14.7,14.7,14.7,14.0,13.0,https://wiki.warthunder.com/unit/ef_2000_fgr4,2026-12-16T17:00:03+00:00
-ef_2000_typhoon_aesa,Typhoon (AESA),aviation,Fighter,britain,Great Britain,Great Britain,"[""Great Britain""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/ef_2000_typhoon_aesa,2026-12-16T17:00:03+00:00
+ef_2000a,F-2000A,aviation,Fighter,italy,Italy,Italy,"[""Italy""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/ef_2000a,2026-12-18T22:23:33+00:00
+ef_2000a_aesa,F-2000A (AESA),aviation,Fighter,italy,Italy,Italy,"[""Italy""]",15.3,15.3,15.3,14.3,13.0,https://wiki.warthunder.com/unit/ef_2000a_aesa,2026-12-18T22:23:33+00:00
+ef_2000_aesa,◄EF-2000 (AESA),aviation,Fighter,germany,Germany,FRG,"[""FRG""]",15.3,15.3,15.3,14.3,13.0,https://wiki.warthunder.com/unit/ef_2000_aesa,2026-12-18T22:23:33+00:00
+ef_2000_block_10,◄EF-2000,aviation,Fighter,germany,Germany,FRG,"[""FRG""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/ef_2000_block_10,2026-12-18T22:23:33+00:00
+ef_2000_fgr4,Typhoon FGR.4,aviation,Fighter,britain,Great Britain,Great Britain,"[""Great Britain""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/ef_2000_fgr4,2026-12-18T22:23:33+00:00
+ef_2000_typhoon_aesa,Typhoon (AESA),aviation,Fighter,britain,Great Britain,Great Britain,"[""Great Britain""]",15.3,15.3,15.3,14.3,13.0,https://wiki.warthunder.com/unit/ef_2000_typhoon_aesa,2026-12-18T22:23:33+00:00
 er-2_ach30b_early,Yer-2 (ACh-30B) (e),aviation,Bomber,ussr,USSR,USSR,"[""USSR""]",4.7,4.3,5.3,4.3,5.3,https://wiki.warthunder.com/unit/er-2_ach30b_early,2026-12-16T17:00:03+00:00
 er-2_ach30b_late,Yer-2 (ACh-30B) (l),aviation,Bomber,ussr,USSR,USSR,"[""USSR""]",4.7,4.3,5.7,4.3,5.7,https://wiki.warthunder.com/unit/er-2_ach30b_late,2026-12-16T17:00:03+00:00
 er-2_m105r_lu2b,Yer-2 (M-105R) LU,aviation,Bomber,ussr,USSR,USSR,"[""USSR""]",4.3,3.7,4.0,3.7,4.0,https://wiki.warthunder.com/unit/er-2_m105r_lu2b,2026-12-16T17:00:03+00:00
@@ -355,8 +355,8 @@ fa_18c_mlu_2_finland,▄F/A-18C MLU 2,aviation,Fighter,sweden,Sweden,Finland,"["
 fa_18c_switzerland,◌F/A-18C,aviation,Fighter,germany,Germany,Switzerland,"[""Switzerland""]",12.7,12.7,12.7,12.3,12.0,https://wiki.warthunder.com/unit/fa_18c_switzerland,2026-12-16T17:00:03+00:00
 fa_18d_late,F/A-18D,aviation,Fighter,usa,USA,USA,"[""USA""]",13.7,13.7,13.7,13.3,12.7,https://wiki.warthunder.com/unit/fa_18d_late,2026-12-16T17:00:03+00:00
 fa_18d_late_malaysia,▄F/A-18D Late,aviation,Fighter,japan,Japan,Malaysia,"[""Malaysia""]",14.0,14.0,14.0,13.3,12.7,https://wiki.warthunder.com/unit/fa_18d_late_malaysia,2026-12-16T17:00:03+00:00
-fa_18e_block_2,F/A-18E,aviation,Fighter,usa,USA,USA,"[""USA""]",14.7,14.7,14.7,14.0,13.0,https://wiki.warthunder.com/unit/fa_18e_block_2,2026-12-16T17:00:03+00:00
-fa_18f_block_2_raaf,▄F/A-18F,aviation,Fighter,britain,Great Britain,Australia,"[""Australia""]",14.7,14.7,14.7,14.0,13.0,https://wiki.warthunder.com/unit/fa_18f_block_2_raaf,2026-12-16T17:00:03+00:00
+fa_18e_block_2,F/A-18E,aviation,Fighter,usa,USA,USA,"[""USA""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/fa_18e_block_2,2026-12-18T22:23:33+00:00
+fa_18f_block_2_raaf,▄F/A-18F,aviation,Fighter,britain,Great Britain,Australia,"[""Australia""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/fa_18f_block_2_raaf,2026-12-18T22:23:33+00:00
 fc_20_bis,F.C.20 Bis,aviation,Strike aircraft,italy,Italy,Kingdom of Italy,"[""Kingdom of Italy""]",2.3,2.0,2.3,2.0,2.3,https://wiki.warthunder.com/unit/fc_20_bis,2026-12-16T17:00:03+00:00
 ffa_p16,◌FFA P-16,aviation,Fighter,germany,Germany,Switzerland,"[""Switzerland""]",9.0,9.0,9.0,8.7,8.7,https://wiki.warthunder.com/unit/ffa_p16,2026-12-16T17:00:03+00:00
 ffvs_j22_a,J22-A,aviation,Fighter,sweden,Sweden,Sweden,"[""Sweden""]",3.0,3.0,2.0,3.0,2.0,https://wiki.warthunder.com/unit/ffvs_j22_a,2026-12-16T17:00:03+00:00
@@ -432,11 +432,11 @@ f_14d_vf_11,F-14D (VF-11),aviation,Fighter,usa,USA,USA,"[""USA""]",12.3,13.0,12.
 f_15a,F-15A,aviation,Fighter,usa,USA,USA,"[""USA""]",12.7,12.7,12.7,12.0,11.7,https://wiki.warthunder.com/unit/f_15a,2026-12-16T17:00:03+00:00
 f_15a_iaf,Baz,aviation,Fighter,israel,Israel,Israel,"[""Israel""]",12.7,12.7,12.7,12.0,11.7,https://wiki.warthunder.com/unit/f_15a_iaf,2026-12-16T17:00:03+00:00
 f_15c_baz_msip,Baz Meshupar,aviation,Fighter,israel,Israel,Israel,"[""Israel""]",14.0,14.0,14.0,13.7,12.7,https://wiki.warthunder.com/unit/f_15c_baz_msip,2026-12-16T17:00:03+00:00
-f_15c_golden_eagle,F-15C Golden Eagle,aviation,Fighter,usa,USA,USA,"[""USA""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/f_15c_golden_eagle,2026-12-16T17:00:03+00:00
+f_15c_golden_eagle,F-15C Golden Eagle,aviation,Fighter,usa,USA,USA,"[""USA""]",15.3,15.3,15.3,14.3,13.0,https://wiki.warthunder.com/unit/f_15c_golden_eagle,2026-12-18T22:23:33+00:00
 f_15c_msip2,F-15C MSIP II,aviation,Fighter,usa,USA,USA,"[""USA""]",14.0,14.0,14.0,13.7,12.7,https://wiki.warthunder.com/unit/f_15c_msip2,2026-12-16T17:00:03+00:00
 f_15e,F-15E,aviation,Strike aircraft,usa,USA,USA,"[""USA""]",14.3,14.3,14.3,14.0,12.7,https://wiki.warthunder.com/unit/f_15e,2026-12-16T17:00:03+00:00
-f_15ex,F-15EX,aviation,Strike aircraft,usa,USA,USA,"[""USA""]",15.0,15.0,15.0,14.0,14.0,https://wiki.warthunder.com/unit/f_15ex,2026-12-16T17:00:03+00:00
-f_15ia,F-15IA Ra’am II,aviation,Strike aircraft,israel,Israel,Israel,"[""Israel""]",15.0,15.0,15.0,14.0,14.0,https://wiki.warthunder.com/unit/f_15ia,2026-12-16T17:00:03+00:00
+f_15ex,F-15EX,aviation,Strike aircraft,usa,USA,USA,"[""USA""]",15.3,15.3,15.3,14.3,14.0,https://wiki.warthunder.com/unit/f_15ex,2026-12-18T22:23:33+00:00
+f_15ia,F-15IA Ra’am II,aviation,Strike aircraft,israel,Israel,Israel,"[""Israel""]",15.3,15.3,15.3,14.3,14.0,https://wiki.warthunder.com/unit/f_15ia,2026-12-18T22:23:33+00:00
 f_15i_raam,F-15I Ra’am,aviation,Strike aircraft,israel,Israel,Israel,"[""Israel""]",14.3,14.3,14.3,14.0,13.0,https://wiki.warthunder.com/unit/f_15i_raam,2026-12-16T17:00:03+00:00
 f_15j,F-15J,aviation,Fighter,japan,Japan,Japan,"[""Japan""]",12.7,12.7,12.7,11.7,11.7,https://wiki.warthunder.com/unit/f_15j,2026-12-16T17:00:03+00:00
 f_15j_kai,F-15J(M),aviation,Fighter,japan,Japan,Japan,"[""Japan""]",14.0,14.0,14.0,13.3,12.7,https://wiki.warthunder.com/unit/f_15j_kai,2026-12-16T17:00:03+00:00
@@ -467,14 +467,14 @@ f_20a,F-20A,aviation,Fighter,usa,USA,USA,"[""USA""]",12.3,12.3,12.7,12.0,11.7,ht
 f_222_2,F.222.2,aviation,Bomber,france,France,France,"[""France""]",1.7,2.3,1.3,2.3,1.3,https://wiki.warthunder.com/unit/f_222_2,2026-12-16T17:00:03+00:00
 f_2a,F-2A,aviation,Fighter,japan,Japan,Japan,"[""Japan""]",14.0,14.0,14.0,13.0,12.7,https://wiki.warthunder.com/unit/f_2a,2026-12-16T17:00:03+00:00
 f_2a_adtw,F-2A ADTW,aviation,Fighter,japan,Japan,Japan,"[""Japan""]",13.0,13.0,13.0,12.0,12.0,https://wiki.warthunder.com/unit/f_2a_adtw,2026-12-16T17:00:03+00:00
-f_35a,F-35A,aviation,Fighter,usa,USA,USA,"[""USA""]",15.0,15.0,15.0,14.0,14.0,https://wiki.warthunder.com/unit/f_35a,2026-12-16T17:00:03+00:00
-f_35a_finland,▄F-35A,aviation,Fighter,sweden,Sweden,Finland,"[""Finland""]",15.0,15.0,15.0,14.0,14.0,https://wiki.warthunder.com/unit/f_35a_finland,2026-12-16T17:00:03+00:00
-f_35a_germany,◄F-35A,aviation,Fighter,germany,Germany,FRG,"[""FRG""]",15.0,15.0,15.0,14.0,14.0,https://wiki.warthunder.com/unit/f_35a_germany,2026-12-16T17:00:03+00:00
-f_35a_italy,▄F-35A,aviation,Fighter,italy,Italy,Italy,"[""Italy""]",15.0,15.0,15.0,14.0,14.0,https://wiki.warthunder.com/unit/f_35a_italy,2026-12-16T17:00:03+00:00
-f_35a_japan,▅F-35A,aviation,Fighter,japan,Japan,Japan,"[""Japan""]",15.0,15.0,15.0,14.0,14.0,https://wiki.warthunder.com/unit/f_35a_japan,2026-12-16T17:00:03+00:00
-f_35a_netherlands,◘F-35A,aviation,Fighter,france,France,The Netherlands,"[""The Netherlands""]",15.0,15.0,15.0,14.0,14.0,https://wiki.warthunder.com/unit/f_35a_netherlands,2026-12-16T17:00:03+00:00
-f_35a_raaf,▄F-35A,aviation,Fighter,britain,Great Britain,Australia,"[""Australia""]",15.0,15.0,15.0,14.0,14.0,https://wiki.warthunder.com/unit/f_35a_raaf,2026-12-16T17:00:03+00:00
-f_35i_adir,F-35I,aviation,Fighter,israel,Israel,Israel,"[""Israel""]",15.0,15.0,15.0,14.0,14.0,https://wiki.warthunder.com/unit/f_35i_adir,2026-12-16T17:00:03+00:00
+f_35a,F-35A,aviation,Fighter,usa,USA,USA,"[""USA""]",15.3,15.3,15.3,14.3,14.0,https://wiki.warthunder.com/unit/f_35a,2026-12-18T22:23:33+00:00
+f_35a_finland,▄F-35A,aviation,Fighter,sweden,Sweden,Finland,"[""Finland""]",15.3,15.3,15.3,14.3,14.0,https://wiki.warthunder.com/unit/f_35a_finland,2026-12-18T22:23:33+00:00
+f_35a_germany,◄F-35A,aviation,Fighter,germany,Germany,FRG,"[""FRG""]",15.3,15.3,15.3,14.3,14.0,https://wiki.warthunder.com/unit/f_35a_germany,2026-12-18T22:23:33+00:00
+f_35a_italy,▄F-35A,aviation,Fighter,italy,Italy,Italy,"[""Italy""]",15.3,15.3,15.3,14.3,14.0,https://wiki.warthunder.com/unit/f_35a_italy,2026-12-18T22:23:33+00:00
+f_35a_japan,▅F-35A,aviation,Fighter,japan,Japan,Japan,"[""Japan""]",15.3,15.3,15.3,14.3,14.0,https://wiki.warthunder.com/unit/f_35a_japan,2026-12-18T22:23:33+00:00
+f_35a_netherlands,◘F-35A,aviation,Fighter,france,France,The Netherlands,"[""The Netherlands""]",15.3,15.3,15.3,14.3,14.0,https://wiki.warthunder.com/unit/f_35a_netherlands,2026-12-18T22:23:33+00:00
+f_35a_raaf,▄F-35A,aviation,Fighter,britain,Great Britain,Australia,"[""Australia""]",15.3,15.3,15.3,14.3,14.0,https://wiki.warthunder.com/unit/f_35a_raaf,2026-12-18T22:23:33+00:00
+f_35i_adir,F-35I,aviation,Fighter,israel,Israel,Israel,"[""Israel""]",15.3,15.3,15.3,14.3,14.0,https://wiki.warthunder.com/unit/f_35i_adir,2026-12-18T22:23:33+00:00
 f_47n_25_re_china,␗F-47N-25-RE,aviation,Fighter,china,China,Republic of China,"[""Republic of China""]",4.3,4.7,4.7,4.7,4.7,https://wiki.warthunder.com/unit/f_47n_25_re_china,2026-12-16T17:00:03+00:00
 f_4e_aup_greece,▄F-4E AUP Phantom II,aviation,Fighter,israel,Israel,Greece,"[""Greece""]",13.3,13.3,13.3,13.3,12.3,https://wiki.warthunder.com/unit/f_4e_aup_greece,2026-12-16T17:00:03+00:00
 f_4f_kws_lv_wtd61,◄F-4F KWS LV WTD61,aviation,Fighter,germany,Germany,FRG,"[""FRG""]",13.3,13.3,13.3,12.3,12.0,https://wiki.warthunder.com/unit/f_4f_kws_lv_wtd61,2026-12-16T17:00:03+00:00
@@ -659,15 +659,15 @@ ju-88a-4,Ju 88 A-4,aviation,Bomber,germany,Germany,Germany,"[""Germany""]",3.3,3
 ju-88a-4_finland,▄Ju 88 A-4,aviation,Bomber,sweden,Sweden,Finland,"[""Finland""]",3.3,3.0,2.7,3.0,2.7,https://wiki.warthunder.com/unit/ju-88a-4_finland,2026-12-16T17:00:03+00:00
 ju-88c-6,Ju 88 C-6,aviation,Fighter,germany,Germany,Germany,"[""Germany""]",2.7,2.3,2.7,2.3,2.7,https://wiki.warthunder.com/unit/ju-88c-6,2026-12-16T17:00:03+00:00
 j_10a,J-10A,aviation,Fighter,china,China,China,"[""China""]",14.0,14.0,14.0,13.3,12.3,https://wiki.warthunder.com/unit/j_10a,2026-12-16T17:00:03+00:00
-j_10c,J-10C,aviation,Fighter,china,China,China,"[""China""]",14.7,14.7,14.7,14.0,13.0,https://wiki.warthunder.com/unit/j_10c,2026-12-16T17:00:03+00:00
+j_10c,J-10C,aviation,Fighter,china,China,China,"[""China""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/j_10c,2026-12-18T22:23:33+00:00
 j_11,J-11,aviation,Fighter,china,China,China,"[""China""]",13.3,13.0,13.3,11.7,11.7,https://wiki.warthunder.com/unit/j_11,2026-12-16T17:00:03+00:00
 j_11a,J-11A,aviation,Fighter,china,China,China,"[""China""]",13.7,13.7,13.7,13.0,12.7,https://wiki.warthunder.com/unit/j_11a,2026-12-16T17:00:03+00:00
 j_11b,J-11B,aviation,Fighter,china,China,China,"[""China""]",14.0,14.0,14.0,13.3,12.7,https://wiki.warthunder.com/unit/j_11b,2026-12-16T17:00:03+00:00
 j_15,J-15,aviation,Fighter,china,China,China,"[""China""]",14.0,14.0,14.0,13.3,13.3,https://wiki.warthunder.com/unit/j_15,2026-12-16T17:00:03+00:00
-j_15t,J-15T,aviation,Fighter,china,China,China,"[""China""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/j_15t,2026-12-16T17:00:03+00:00
-j_16,J-16,aviation,Fighter,china,China,China,"[""China""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/j_16,2026-12-16T17:00:03+00:00
+j_15t,J-15T,aviation,Fighter,china,China,China,"[""China""]",15.3,15.3,15.3,14.3,13.0,https://wiki.warthunder.com/unit/j_15t,2026-12-18T22:23:33+00:00
+j_16,J-16,aviation,Fighter,china,China,China,"[""China""]",15.3,15.3,15.3,14.3,13.0,https://wiki.warthunder.com/unit/j_16,2026-12-18T22:23:33+00:00
 j_22m1a,J-22M1A,aviation,Strike aircraft,ussr,USSR,Serbia,"[""Serbia""]",9.0,9.0,9.0,9.3,9.3,https://wiki.warthunder.com/unit/j_22m1a,2026-12-16T17:00:03+00:00
-j_35,J-35,aviation,Fighter,china,China,China,"[""China""]",15.0,15.0,15.0,14.0,14.0,https://wiki.warthunder.com/unit/j_35,2026-12-16T17:00:03+00:00
+j_35,J-35,aviation,Fighter,china,China,China,"[""China""]",15.3,15.3,15.3,14.3,14.0,https://wiki.warthunder.com/unit/j_35,2026-12-18T22:23:33+00:00
 j_7d,J-7D,aviation,Fighter,china,China,China,"[""China""]",10.7,10.7,11.0,9.7,9.7,https://wiki.warthunder.com/unit/j_7d,2026-12-16T17:00:03+00:00
 j_7e,J-7E,aviation,Fighter,china,China,China,"[""China""]",10.7,11.3,11.0,10.3,10.3,https://wiki.warthunder.com/unit/j_7e,2026-12-16T17:00:03+00:00
 j_7_mk2,J-7II,aviation,Fighter,china,China,China,"[""China""]",9.3,9.3,9.7,9.0,9.0,https://wiki.warthunder.com/unit/j_7_mk2,2026-12-16T17:00:03+00:00
@@ -1063,9 +1063,9 @@ q_5_early,Q-5 early,aviation,Strike aircraft,china,China,China,"[""China""]",9.7
 r2y2_kai,R2Y2 Kai V3,aviation,Fighter,japan,Japan,Japan,"[""Japan""]",7.3,8.0,7.7,8.0,7.7,https://wiki.warthunder.com/unit/r2y2_kai,2026-12-16T17:00:03+00:00
 r2y2_v1,R2Y2 Kai V1,aviation,Fighter,japan,Japan,Japan,"[""Japan""]",7.3,8.0,7.0,8.0,7.0,https://wiki.warthunder.com/unit/r2y2_v1,2026-12-16T17:00:03+00:00
 r2y2_v2,R2Y2 Kai V2,aviation,Fighter,japan,Japan,Japan,"[""Japan""]",7.3,8.0,7.3,8.0,7.3,https://wiki.warthunder.com/unit/r2y2_v2,2026-12-16T17:00:03+00:00
-rafale_c_f3,Rafale C F3,aviation,Fighter,france,France,France,"[""France""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/rafale_c_f3,2026-12-16T17:00:03+00:00
-rafale_eg_greece,▄Rafale EG,aviation,Fighter,israel,Israel,Greece,"[""Greece""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/rafale_eg_greece,2026-12-16T17:00:03+00:00
-rafale_m_f3r,Rafale M F3-R,aviation,Fighter,france,France,France,"[""France""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/rafale_m_f3r,2026-12-16T17:00:03+00:00
+rafale_c_f3,Rafale C F3,aviation,Fighter,france,France,France,"[""France""]",15.3,15.3,15.3,14.3,13.0,https://wiki.warthunder.com/unit/rafale_c_f3,2026-12-18T22:23:33+00:00
+rafale_eg_greece,▄Rafale EG,aviation,Fighter,israel,Israel,Greece,"[""Greece""]",15.3,15.3,15.3,14.3,13.0,https://wiki.warthunder.com/unit/rafale_eg_greece,2026-12-18T22:23:33+00:00
+rafale_m_f3r,Rafale M F3-R,aviation,Fighter,france,France,France,"[""France""]",15.3,15.3,15.3,14.3,13.0,https://wiki.warthunder.com/unit/rafale_m_f3r,2026-12-18T22:23:33+00:00
 re_2000_ga,Re.2000 G.A.,aviation,Fighter,italy,Italy,Kingdom of Italy,"[""Kingdom of Italy""]",2.3,2.3,2.0,2.3,2.0,https://wiki.warthunder.com/unit/re_2000_ga,2026-12-16T17:00:03+00:00
 re_2000_heja_1,◔Héja I,aviation,Fighter,italy,Italy,Hungary,"[""Hungary""]",1.7,2.0,1.7,2.0,1.7,https://wiki.warthunder.com/unit/re_2000_heja_1,2026-12-16T17:00:03+00:00
 re_2000_heja_2,◔Héja II,aviation,Fighter,italy,Italy,Hungary,"[""Hungary""]",2.7,2.3,2.0,2.3,2.0,https://wiki.warthunder.com/unit/re_2000_heja_2,2026-12-16T17:00:03+00:00
@@ -1119,7 +1119,7 @@ saab_jas39c_hungary,◔JAS39EBS HU C,aviation,Fighter,italy,Italy,Hungary,"[""Hu
 saab_jas39c_south_africa,▄JAS39C,aviation,Fighter,britain,Great Britain,South Africa,"[""South Africa""]",13.7,13.7,13.7,13.3,12.7,https://wiki.warthunder.com/unit/saab_jas39c_south_africa,2026-12-16T17:00:03+00:00
 saab_jas39c_thailand,▄JAS39C,aviation,Fighter,japan,Japan,Thailand,"[""Thailand""]",13.7,13.7,13.7,13.3,12.7,https://wiki.warthunder.com/unit/saab_jas39c_thailand,2026-12-16T17:00:03+00:00
 saab_jas39d,JAS39D,aviation,Fighter,sweden,Sweden,Sweden,"[""Sweden""]",13.7,13.7,13.7,13.3,12.7,https://wiki.warthunder.com/unit/saab_jas39d,2026-12-16T17:00:03+00:00
-saab_jas39e,JAS39E,aviation,Fighter,sweden,Sweden,Sweden,"[""Sweden""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/saab_jas39e,2026-12-16T17:00:03+00:00
+saab_jas39e,JAS39E,aviation,Fighter,sweden,Sweden,Sweden,"[""Sweden""]",15.3,15.3,15.3,14.3,13.0,https://wiki.warthunder.com/unit/saab_jas39e,2026-12-18T22:23:33+00:00
 saab_jas39_pre_serie,JAS39-5,aviation,Fighter,sweden,Sweden,Sweden,"[""Sweden""]",13.0,13.0,13.0,12.3,12.0,https://wiki.warthunder.com/unit/saab_jas39_pre_serie,2026-12-16T17:00:03+00:00
 saab_sk60b,SK60B,aviation,Strike aircraft,sweden,Sweden,Sweden,"[""Sweden""]",7.3,7.0,7.3,7.0,7.3,https://wiki.warthunder.com/unit/saab_sk60b,2026-12-16T17:00:03+00:00
 saab_t18b_1,T18B,aviation,Bomber,sweden,Sweden,Sweden,"[""Sweden""]",4.0,4.3,4.0,4.0,4.0,https://wiki.warthunder.com/unit/saab_t18b_1,2026-12-16T17:00:03+00:00
@@ -1244,12 +1244,12 @@ su_27,Su-27,aviation,Fighter,ussr,USSR,USSR,"[""USSR""]",13.3,13.0,13.3,11.7,11.
 su_27sm,Su-27SM,aviation,Fighter,ussr,USSR,Russia,"[""Russia""]",14.0,14.0,14.0,13.3,12.7,https://wiki.warthunder.com/unit/su_27sm,2026-12-16T17:00:03+00:00
 su_30mk2v_venezuela,▄Su-30MK2 AMV,aviation,Fighter,ussr,USSR,Venezuela,"[""Venezuela""]",13.7,13.7,13.7,13.0,12.3,https://wiki.warthunder.com/unit/su_30mk2v_venezuela,2026-12-16T17:00:03+00:00
 su_30mkk,␗Su-30MKK,aviation,Fighter,china,China,China,"[""China""]",13.7,13.7,13.7,13.3,12.3,https://wiki.warthunder.com/unit/su_30mkk,2026-12-16T17:00:03+00:00
-su_30mkm,▄Su-30MKM,aviation,Fighter,japan,Japan,Malaysia,"[""Malaysia""]",14.7,14.7,14.7,14.0,13.0,https://wiki.warthunder.com/unit/su_30mkm,2026-12-16T17:00:03+00:00
-su_30sm,Su-30SM,aviation,Fighter,ussr,USSR,Russia,"[""Russia""]",14.7,14.7,14.7,14.0,13.0,https://wiki.warthunder.com/unit/su_30sm,2026-12-16T17:00:03+00:00
-su_30sm2,Su-30SM2,aviation,Fighter,ussr,USSR,Russia,"[""Russia""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/su_30sm2,2026-12-16T17:00:03+00:00
+su_30mkm,▄Su-30MKM,aviation,Fighter,japan,Japan,Malaysia,"[""Malaysia""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/su_30mkm,2026-12-18T22:23:33+00:00
+su_30sm,Su-30SM,aviation,Fighter,ussr,USSR,Russia,"[""Russia""]",15.0,15.0,15.0,14.0,13.0,https://wiki.warthunder.com/unit/su_30sm,2026-12-18T22:23:33+00:00
+su_30sm2,Su-30SM2,aviation,Fighter,ussr,USSR,Russia,"[""Russia""]",15.3,15.3,15.3,14.3,13.0,https://wiki.warthunder.com/unit/su_30sm2,2026-12-18T22:23:33+00:00
 su_33,Su-33,aviation,Fighter,ussr,USSR,Russia,"[""Russia""]",13.3,13.0,13.3,11.7,11.7,https://wiki.warthunder.com/unit/su_33,2026-12-16T17:00:03+00:00
 su_34,Su-34,aviation,Strike aircraft,ussr,USSR,Russia,"[""Russia""]",14.0,14.0,14.0,13.7,13.0,https://wiki.warthunder.com/unit/su_34,2026-12-16T17:00:03+00:00
-su_35s,Su-35S,aviation,Fighter,ussr,USSR,Russia,"[""Russia""]",15.0,15.0,15.0,14.0,14.0,https://wiki.warthunder.com/unit/su_35s,2026-12-16T17:00:03+00:00
+su_35s,Su-35S,aviation,Fighter,ussr,USSR,Russia,"[""Russia""]",15.3,15.3,15.3,14.3,14.0,https://wiki.warthunder.com/unit/su_35s,2026-12-18T22:23:33+00:00
 su_6_single,Su-6,aviation,Strike aircraft,ussr,USSR,USSR,"[""USSR""]",4.0,3.7,4.3,3.7,4.3,https://wiki.warthunder.com/unit/su_6_single,2026-12-16T17:00:03+00:00
 swift_f1,Swift F.1,aviation,Fighter,britain,Great Britain,Great Britain,"[""Great Britain""]",8.3,8.3,8.3,8.3,8.3,https://wiki.warthunder.com/unit/swift_f1,2026-12-16T17:00:03+00:00
 swift_f7,Swift F.7,aviation,Fighter,britain,Great Britain,Great Britain,"[""Great Britain""]",8.7,8.7,8.7,8.7,8.7,https://wiki.warthunder.com/unit/swift_f7,2026-12-16T17:00:03+00:00

@@ -137,6 +137,38 @@ def parse_page(page: str, category: str, updated: str) -> list[dict]:
     return rows
 
 
+def apply_pending_ratings(rows: list[dict]) -> None:
+    """Bridge the pre-2.63.0.21 Wiki snapshot until the index catches up.
+
+    https://warthunder.com/en/game/changelog/current/1932
+    """
+    top = {
+        "f_35a", "f_35a_finland", "f_35a_germany", "f_35a_italy", "f_35a_japan",
+        "f_35a_netherlands", "f_35a_raaf", "f_35i_adir", "f_15c_golden_eagle",
+        "f_15ex", "f_15ia", "ef_2000_aesa", "ef_2000_typhoon_aesa", "ef_2000a_aesa",
+        "su_35s", "su_30sm2", "j_35", "j_16", "j_15t", "rafale_c_f3",
+        "rafale_eg_greece", "rafale_m_f3r", "saab_jas39e",
+    }
+    air_only = {
+        "fa_18e_block_2", "fa_18f_block_2_raaf", "su_30sm", "su_30mkm",
+        "ef_2000_block_10", "ef_2000_fgr4", "ef_2000a", "j_10c",
+    }
+    aircraft = {r["vehicle_id"]: r for r in rows if r["category"] == "aviation"}
+    # Match the entire old set before applying the notice, never individual
+    # old-looking ratings in a newer balance update.
+    air_fields = ("br_ab", "br_rb", "br_sb")
+    if not (top | air_only) <= aircraft.keys() or any(
+        aircraft[code][field] != (15.0 if code in top else 14.7)
+        for code in top | air_only for field in air_fields
+    ) or any(aircraft[code]["br_ground_rb"] != 14.0 for code in top):
+        return
+    for code in top | air_only:
+        for field in air_fields:
+            aircraft[code][field] = 15.3 if code in top else 15.0
+        if code in top:
+            aircraft[code]["br_ground_rb"] = 14.3
+
+
 def save(rows: list[dict]) -> None:
     DATABASE.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(DATABASE) as connection:
@@ -193,6 +225,7 @@ def main() -> None:
     ids = [row["vehicle_id"] for row in rows]
     if len(rows) < 3000 or set(ids) != official_ids or len(ids) != len(set(ids)):
         raise RuntimeError("Wiki lists do not match the full official sitemap; database was not changed")
+    apply_pending_ratings(rows)
     save(rows)
     print(f"Saved {len(rows)} vehicles to {DATABASE} and {CSV}")
     print(f"Missing operator: {sum(not row['operator_country'] for row in rows)}")
